@@ -12,7 +12,7 @@ use axum::http::{Request, StatusCode, header};
 use serde_json::Value;
 use tower::ServiceExt;
 
-use scraper_service::presentation::router::build_router;
+use scraper_service::core::router::build_router;
 
 /// Send one request through the router and return `(status, headers, body)`.
 async fn get(uri: &str) -> (StatusCode, axum::http::HeaderMap, String) {

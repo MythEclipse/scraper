@@ -4,10 +4,10 @@
 //! contract: a required value must be non-empty, an optional value may be
 //! absent, and a violation becomes a 400 (`AppError::BadRequest`).
 
-use scraper_service::presentation::handler::image::BratParams;
-use scraper_service::presentation::handler::stalk::StalkParams;
-use scraper_service::presentation::handler::tools::{DomainParams, IpParams};
-use scraper_service::presentation::validation::validate;
+use scraper_service::core::validation::validate;
+use scraper_service::features::image::BratParams;
+use scraper_service::features::stalk::StalkParams;
+use scraper_service::features::tools::{DomainParams, IpParams};
 
 #[test]
 fn required_value_must_not_be_empty() {

@@ -5,17 +5,17 @@
 
 use std::collections::HashMap;
 
-use scraper_service::domain::entity::alqanime::{
-    AlqDetailData, AlqDownloadItem, AlqEpisode, AlqLink, AlqRecommendation,
-};
-use scraper_service::domain::entity::anime::{
+use scraper_service::features::anime::model::{
     Anime2ItemDetail, AnimeDetailData, AnimeFullData, AnimeInfo, DetailGenre, DownloadLink,
     EpisodeInfo, EpisodeList, Pagination, Recommendation,
 };
-use scraper_service::domain::entity::downloader::{
+use scraper_service::features::anime2::model_alqanime::{
+    AlqDetailData, AlqDownloadItem, AlqEpisode, AlqLink, AlqRecommendation,
+};
+use scraper_service::features::download::model::{
     DownloadResult, DownloadStatus, MediaItem, MediaType,
 };
-use scraper_service::domain::entity::komik::{Chapter, DetailData};
+use scraper_service::features::komik::model::{Chapter, DetailData};
 
 pub fn pagination() -> Pagination {
     Pagination {

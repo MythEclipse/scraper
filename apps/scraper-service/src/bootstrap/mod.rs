@@ -12,7 +12,7 @@ use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
 use crate::config::CONFIG;
-use crate::infrastructure::cache::redis_pool::get_redis_conn;
+use crate::core::redis_pool::get_redis_conn;
 
 /// Grace window for in-flight requests and tracked tasks after SIGTERM.
 ///
@@ -106,8 +106,8 @@ impl Application {
         let _ = get_redis_conn().await;
 
         // Job queue + daily scheduler (mytheclipse-queue + mytheclipse::cron)
-        crate::infrastructure::queue::init_global_job_queue();
-        let scheduler = match crate::infrastructure::scheduler::start_scheduler() {
+        crate::core::job_queue::init_global_job_queue();
+        let scheduler = match crate::core::scheduler::start_scheduler() {
             Ok(job) => Some(job),
             Err(e) => {
                 tracing::error!("[scheduler] failed to start daily cleanup: {e}");
@@ -133,7 +133,7 @@ impl Application {
         // falls back to counting this process only.
         crate::observability::status_store::hydrate().await;
 
-        let app = crate::presentation::router::build_router();
+        let app = crate::core::router::build_router();
 
         // Shutdown coordination: one watcher turns SIGTERM/SIGINT into a
         // broadcast that tracked tasks observe; `run` drains them afterwards.

@@ -7,9 +7,11 @@ and a monitor for every documented endpoint. `GET /api/status` returns the same
 snapshot as JSON, which the page polls every five seconds (only while the tab is
 visible) and which any external uptime checker can read directly.
 
-- The endpoint catalog is **derived from the OpenAPI document**, so a route
-  added to `openapi_modules.rs` appears on the homepage immediately — no second
-  list to keep in sync.
+- The endpoint catalog is **derived from the OpenAPI document**, and the OpenAPI
+  document is built from the endpoint plugins: each endpoint is one file that
+  declares its route and its `#[utoipa::path]` metadata together, so a route
+  appears on the homepage immediately — there is no second list to keep in sync,
+  and a plugin cannot be mounted without being documented.
 - Counters live in-process (`observability::telemetry`), keyed by the matched
   route *template* (`GET /api/anime/detail/{slug}`), so memory does not grow
   with traffic. The request path never talks to Redis.
@@ -33,6 +35,50 @@ visible) and which any external uptime checker can read directly.
   falls back to in-process numbers, and the flush warns once instead of every
   tick. Drop the stored history with
   `redis-cli --scan --pattern 'scraper:status:*' | xargs redis-cli DEL`.
+
+## Layout
+
+Two directories, one rule.
+
+`src/core/` is feature-agnostic mechanism: HTTP client, HTML parsing, retry,
+rate limiting, cache, pagination, errors, request validation, the endpoint
+registry. Nothing in `core/` names a feature, and nothing in `core/` imports
+from `features/`.
+
+`src/features/<name>/` is one folder per feature. A folder owns everything about
+that feature:
+
+```
+features/anime/
+  mod.rs            module list + the request schemas this feature owns
+  model.rs          the wire shapes it serialises
+  use_cases.rs      orchestration and caching policy
+  repository.rs     the scraper (URL construction + fetch)
+  parser.rs         HTML -> model
+  wiring.rs         the one function endpoints call
+  <endpoint>.rs     one file per route: handler, request type, validation,
+                    `#[utoipa::path]`, and its own registration
+```
+
+Adding a feature means creating `src/features/<name>/` and adding one
+`pub mod <name>;` line to `src/features/mod.rs`. No other file changes — which
+is the point: a new feature cannot break an existing one. That was verified by
+adding a throwaway feature and confirming every shared file's checksum was
+unchanged while its route appeared in the router and in OpenAPI automatically.
+
+Each endpoint file registers itself through `endpoint_plugin!`, so a route and
+its OpenAPI metadata are one declaration in one file. There is no central route
+table and no central document list to forget to update.
+
+Request validation lives with the request struct: the struct derives
+`ZodSchema`, the feature's `mod.rs` calls `impl_validated_request!` beside it,
+and the handler calls `validate(params)`. No shared registry enumerates request
+types.
+
+Two things are shared on purpose, both in `core/`: `pagination.rs` (the page
+envelope every paged listing returns) and `anime_card.rs` (the listing card
+shapes that both anime sources emit). A feature needing a different shape
+declares its own type rather than editing these.
 
 ## Releases and container images
 

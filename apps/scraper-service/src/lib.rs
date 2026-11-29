@@ -1,27 +1,20 @@
-// Library root — clean architecture module structure
+//! Scraper service library root.
+//!
+//! Two directories, one rule:
+//!
+//! * [`core`] — feature-agnostic mechanism: HTTP, HTML parsing, retry, cache,
+//!   pagination, errors, the endpoint registry. Nothing in here names a feature.
+//! * [`features`] — one folder per feature. A folder owns its endpoints, wire
+//!   model, caching policy, scraper and parser.
+//!
+//! Adding a feature is one new folder plus one line in [`features`]. No shared
+//! file is edited, so features cannot break each other.
+
+pub mod core;
+pub mod features;
 
 // ============================================================================
-// Domain Layer — pure business logic, no framework dependencies
-// ============================================================================
-pub mod domain;
-
-// ============================================================================
-// Application Layer — use cases / business orchestration
-// ============================================================================
-pub mod application;
-
-// ============================================================================
-// Infrastructure Layer — implements domain ports
-// ============================================================================
-pub mod infrastructure;
-
-// ============================================================================
-// Presentation Layer — Axum handlers, DTOs, state, middleware
-// ============================================================================
-pub mod presentation;
-
-// ============================================================================
-// Core Framework & Infrastructure
+// Runtime — process wiring, configuration, telemetry
 // ============================================================================
 pub mod bootstrap;
 pub mod config;

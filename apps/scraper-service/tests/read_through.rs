@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use scraper_service::application::cache::read_through;
-use scraper_service::domain::repository::CachePort;
+use scraper_service::core::cache::CachePort;
+use scraper_service::core::cache::read_through;
 
 struct FakeCache {
     entries: Mutex<HashMap<String, String>>,

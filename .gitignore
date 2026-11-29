@@ -65,3 +65,5 @@ docs/todo.md
 # moonrepo
 .moon/cache
 .~moon**
+# agent scratch
+.hermes/

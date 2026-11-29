@@ -49,7 +49,7 @@ use redis::AsyncCommands;
 use tokio::sync::Mutex;
 use tracing::{debug, info, warn};
 
-use crate::infrastructure::cache::redis_pool::get_redis_pool;
+use crate::core::redis_pool::get_redis_pool;
 use crate::observability::telemetry;
 
 /// How often the in-memory counters are pushed to Redis.

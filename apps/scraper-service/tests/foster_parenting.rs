@@ -10,7 +10,7 @@
 //! `main()`-based binary that only executed when run by hand.
 
 use scraper::Selector;
-use scraper_service::infrastructure::scraping::parsing_utils::parse_html;
+use scraper_service::core::scraping::parsing_utils::parse_html;
 
 const FIXTURE: &str = include_str!("fixtures/foster_parenting_minimal.html");
 
