@@ -1,6 +1,6 @@
 apps/gmw/
 # See https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files for more about ignoring files.
-
+graphify-out/
 # compiled output
 dist
 tmp
