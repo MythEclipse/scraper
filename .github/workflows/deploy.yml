@@ -12,14 +12,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  # The payload travels through the FileDrop uploader, not over SSH. A `scp` of
-  # the 22 MB binary stalled for 19 minutes on 2026-12-01 with no output and no
-  # timeout of its own, leaving the run in_progress while nothing on the host
-  # had changed. An HTTPS GET with --max-time either completes or fails; it
-  # cannot sit there looking healthy.
-  UPLOADER_URL: ${{ vars.FILEDROP_URL || 'https://upload.asepharyana.my.id' }}
-
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -82,13 +74,9 @@ jobs:
           cp "$BIN" payload/scraper
           # Read at runtime by the Playwright fallback, so it must travel too.
           cp scrape_media.py payload/scrape_media.py
-          # The deploy script travels INSIDE the payload: it comes from this
-          # checkout of the commit being released, and the host then needs no
-          # second transfer to obtain it.
-          cp scripts/deploy-direct.sh payload/deploy-direct.sh
           tar -C payload -czf payload.tar.gz .
           # The host verifies this before it unpacks anything, so a truncated
-          # or substituted download cannot reach the release dir.
+          # download or an HTML error page cannot reach the release dir.
           sha256sum payload.tar.gz | cut -d' ' -f1 > payload.sha256
           ls -l payload.tar.gz payload.sha256
           cat payload.sha256
@@ -110,30 +98,31 @@ jobs:
     # branch's `github.sha`. Verified on mcpedia on 2026-10-17.
     if: ${{ github.ref == 'refs/heads/main' }}
     timeout-minutes: 30
+    permissions:
+      contents: read
+      # Required to mint the token the VPS uses to download its own artifact.
+      actions: read
     steps:
-      - name: Download the CI-built payload
-        uses: actions/download-artifact@v8
-        with:
-          name: scraper-release
-          path: dist
+      # The deploy script is shipped from THIS checkout of the commit being
+      # released, never read from the running payload on the host.
+      - uses: actions/checkout@v7
 
-      # One multipart POST, then the host pulls the bytes itself. `--fail`
-      # matters: without it curl exits 0 on a 413/429 and the run would go on
-      # to deploy whatever the uploader happened to return.
-      - name: Publish payload to the uploader
-        id: publish
+      # The artifact is addressed by id, not by name-and-latest: a concurrent
+      # run would otherwise hand the host the wrong build.
+      - name: Resolve the artifact id
+        id: artifact
         run: |
           set -euo pipefail
           response="$(curl --fail --silent --show-error \
             --retry 3 --retry-delay 2 --retry-all-errors \
-            --max-time 300 \
-            -F "file=@dist/payload.tar.gz" \
-            -F "fileName=scraper-payload.tar.gz" \
-            "$UPLOADER_URL/api/upload")"
-          echo "$response"
-          url="$(printf '%s' "$response" | jq -r '.download_url // empty')"
-          [ -n "$url" ] || { echo "uploader returned no download_url"; exit 1; }
-          echo "url=$url" >> "$GITHUB_OUTPUT"
+            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts")"
+          id="$(printf '%s' "$response" \
+            | jq -r '.artifacts[] | select(.name=="scraper-release") | .id' | head -1)"
+          [ -n "$id" ] || { echo "no scraper-release artifact on this run"; exit 1; }
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "artifact $id"
 
       - name: Setup SSH
         env:
@@ -147,46 +136,72 @@ jobs:
           ssh-keygen -y -f ~/.ssh/id_ed25519 >/dev/null 2>&1 || { echo "SSH key invalid"; exit 1; }
           ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
 
-      # SSH is used ONLY to run commands. No file crosses this channel: the host
-      # curls the payload and checks it against the digest CI computed.
+      # Nothing is UPLOADED to the host any more. The runner only ships two
+      # small files as command-channel stdin — the 18 KB deploy script and the
+      # token — and the host then PULLS the 22 MB payload from GitHub itself.
       #
-      # `curl --max-time` is what the old scp step lacked, and the checksum is
-      # what makes the download trustworthy — an HTML error page from a CDN
-      # edge hashes differently from the tarball and is rejected before tar.
+      # This direction is the whole point: a runner→host upload of the binary
+      # (scp) stalled for 19 minutes, and a runner→our-uploader POST sat for 11
+      # minutes on the same 8.5 MB file that takes 16 s from elsewhere. GitHub
+      # artifact storage is already reachable from both ends, so the transfer
+      # that was failing is simply gone.
+      #
+      # Both files arrive on stdin rather than argv: an argument is visible to
+      # every other user in `ps` for the life of the process.
+      - name: Ship the deploy script and token
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
+            'umask 077; cat > /tmp/scraper-deploy.sh' < scripts/deploy-direct.sh
+          printf '%s' "$GH_TOKEN" | ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
+            'umask 077; cat > /tmp/scraper-gh-token'
+
       - name: Deploy on the VPS
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
-          PAYLOAD_URL: ${{ steps.publish.outputs.url }}
+          ARTIFACT_ID: ${{ steps.artifact.outputs.id }}
+          REPO: ${{ github.repository }}
           DEPLOY_SHA: ${{ github.sha }}
           DEPLOY_REF: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          expected="$(tr -d '[:space:]' < dist/payload.sha256)"
           ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" bash -s -- \
-            "$PAYLOAD_URL" "$expected" "$DEPLOY_SHA" "$DEPLOY_REF" <<'REMOTE'
+            "$ARTIFACT_ID" "$REPO" "$DEPLOY_SHA" "$DEPLOY_REF" <<'REMOTE'
           set -Eeuo pipefail
-          url="$1"; expected="$2"; sha="$3"; ref="$4"
+          artifact="$1"; repo="$2"; sha="$3"; ref="$4"
           work=/tmp/scraper-payload
+          stage=/tmp/scraper-artifact
 
-          rm -rf "$work" /tmp/scraper-payload.tar.gz
-          mkdir -p "$work"
-          # `-L` is required: /f/{id} answers 302 to the Telegram CDN, so without
-          # it curl writes an empty redirect body that fails the digest check.
+          rm -rf "$work" "$stage" /tmp/scraper-payload.zip
+          mkdir -p "$work" "$stage"
+
+          # `-L` matters: the artifact endpoint answers 302 to a signed storage
+          # URL, so without it curl writes an empty redirect body.
           curl -L --fail --silent --show-error \
             --retry 3 --retry-delay 2 --retry-all-errors \
             --max-time 300 --connect-timeout 20 \
-            -o /tmp/scraper-payload.tar.gz "$url"
+            -H "Authorization: Bearer $(cat /tmp/scraper-gh-token)" \
+            -H "Accept: application/vnd.github+json" \
+            -o /tmp/scraper-payload.zip \
+            "https://api.github.com/repos/${repo}/actions/artifacts/${artifact}/zip"
 
-          actual="$(sha256sum /tmp/scraper-payload.tar.gz | cut -d' ' -f1)"
+          unzip -q /tmp/scraper-payload.zip -d "$stage"
+
+          expected="$(tr -d '[:space:]' < "$stage/payload.sha256")"
+          actual="$(sha256sum "$stage/payload.tar.gz" | cut -d' ' -f1)"
           [ "$actual" = "$expected" ] \
             || { echo "payload digest mismatch: got $actual want $expected"; exit 1; }
 
-          tar -C "$work" -xzf /tmp/scraper-payload.tar.gz
+          tar -C "$work" -xzf "$stage/payload.tar.gz"
           chmod 0755 "$work/scraper"
           ls -l "$work"
 
-          ARTIFACT_DIR="$work" bash "$work/deploy-direct.sh" "$sha" "$ref"
+          ARTIFACT_DIR="$work" bash /tmp/scraper-deploy.sh "$sha" "$ref"
           REMOTE
 
       - name: Verify service state
@@ -197,9 +212,13 @@ jobs:
           ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
             "systemctl is-active scraper && systemctl show -p MainPID -p NRestarts -p ActiveEnterTimestamp -p ExecMainStartTimestamp --value scraper && readlink -f /opt/scraper/current && curl -fsS --max-time 10 http://127.0.0.1:4091/health"
 
-      - name: Clean up the staging dir
+      # The token is the only credential this pipeline ever writes to the host,
+      # so it is removed even when the deploy failed.
+      - name: Clean up staging and the token
         if: always()
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
-        run: ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" "rm -rf /tmp/scraper-payload /tmp/scraper-payload.tar.gz"
+        run: |
+          ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
+            'rm -rf /tmp/scraper-payload /tmp/scraper-artifact /tmp/scraper-payload.zip /tmp/scraper-deploy.sh /tmp/scraper-gh-token'

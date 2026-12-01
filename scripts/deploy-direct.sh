@@ -2,19 +2,21 @@
 #
 # Direct cargo + systemd deploy for scraper.
 #
-# .github/workflows/deploy.yml publishes THIS file, the binary and
-# scrape_media.py to the FileDrop uploader, then runs it on the VPS as:
+# .github/workflows/deploy.yml ships THIS file to the VPS over the SSH command
+# channel and runs it as:
 #
-#     bash /tmp/scraper-deploy-direct.sh <git-sha> <ref>
+#     bash /tmp/scraper-deploy.sh <git-sha> <ref>
 #
-# Nothing is pushed over SSH any more. The runner fetches this script with curl
-# on the host, and the script fetches the payload the same way, so the only
-# transport is an HTTPS GET. The script still comes from the checkout of the
-# commit being deployed, never from the running payload, so the deploy logic
-# matches what is being released.
+# Nothing large is pushed to the host. The runner sends this script and a
+# short-lived token as stdin, the host PULLS the 22 MB payload from GitHub
+# artifact storage itself, and this script only unpacks/activates what is
+# already in ARTIFACT_DIR.
+#
+# The script still comes from the checkout of the commit being deployed, never
+# from the running payload, so the deploy logic matches what is released.
 #
 # Flow:
-#   1. download the payload (binary + scrape_media.py) from ARTIFACT_URL
+#   1. take the payload (binary + scrape_media.py) from ARTIFACT_DIR
 #      — or clone <git-sha> into $RELEASES_DIR/<git-sha> when no artifact is
 #        supplied and build here (manual fallback)
 #   2. copy the binary + scrape_media.py into the launcher dir
@@ -98,15 +100,9 @@ resolve_cargo() {
 }
 
 CARGO=""
-command -v git  >/dev/null 2>&1 || die "git not found on PATH"
 command -v curl >/dev/null 2>&1 || die "curl not found on PATH"
 CARGO="$(resolve_cargo)" || CARGO=""
 log "user $(id -un) | cargo: ${CARGO:-<absent>} | artifact: ${ARTIFACT_DIR:-<none>}"
-
-# The payload arrives as a gzipped tar (one HTTPS download), so the unpack
-# needs tar+gzip only. The old unzip requirement belonged to the zip artifact
-# shape that is no longer shipped.
-command -v tar >/dev/null 2>&1 || die "tar not found on PATH (needed to unpack the payload)"
 
 # ── state captured before we touch anything ────────────────────────────────
 PREV_TARGET=""
@@ -204,6 +200,8 @@ if [ -n "$ARTIFACT_DIR" ] && [ -x "${ARTIFACT_DIR}/scraper" ]; then
 else
   [ -n "$ARTIFACT_DIR" ] && log "WARNING: ARTIFACT_DIR set but no binary in it — falling back to a host build"
   [ -n "$CARGO" ] || die "no CI artifact and no local cargo — cannot build scraper. Set ARTIFACT_DIR or install cargo."
+  # Checked here, not at the top: the normal (artifact) path never touches git.
+  command -v git >/dev/null 2>&1 || die "git not found on PATH (needed for the source-checkout fallback)"
   PAYLOAD_ONLY=0
 
   if [ -d "${RELEASE_DIR}/.git" ]; then
