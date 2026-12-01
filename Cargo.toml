@@ -11,7 +11,7 @@ members = ["apps/scraper-service", "apps/gateway"]
 
 [workspace.package]
 edition = "2024"
-version = "2.1.0"
+version = "2.1.1"
 license = "MIT"
 authors = ["Asep Haryana"]
 
