@@ -4,11 +4,12 @@
 //! this folder. Nothing outside it needs editing to change this feature.
 
 use serde::{Deserialize, Serialize};
+use utoipa::IntoParams;
 use zod_rs::prelude::{Schema as _, ZodSchema};
 
 pub mod repository;
 
-#[derive(Debug, Deserialize, ZodSchema, Serialize)]
+#[derive(Debug, Deserialize, IntoParams, ZodSchema, Serialize)]
 pub struct SearchParams {
     #[zod(min_length(1), max_length(256))]
     pub query: Option<String>,

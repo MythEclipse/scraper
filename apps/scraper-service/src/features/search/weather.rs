@@ -24,6 +24,7 @@ fn require(value: Option<&String>, name: &str) -> Result<String, AppError> {
     path = "/search/weather",
     tag = "search",
     operation_id = "search_weather_handler",
+    params(super::SearchParams),
     responses(
         (status = 200, description = "OK", body = serde_json::Value),
         (status = 400, description = "Bad Request"),

@@ -5,6 +5,8 @@
 //! google (HTML scrape), yt (via yt-dlp flat-playlist).
 
 use crate::core::http_client::http_client;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::header::USER_AGENT;
 use scraper::{Html, Selector};
 use serde_json::{Value, json};
@@ -138,52 +140,143 @@ pub async fn fetch_google(query: &str) -> Result<Value, String> {
         "https://www.google.com/search?q={}&safe=off&hl=en&gl=us",
         urlencode(query)
     );
-    let resp = http_client().map_err(|error| error.to_string())?
+    let client = http_client().map_err(|error| error.to_string())?;
+    let google_response = client
         .client()
         .get(&url)
         .header(USER_AGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36")
         .header("Accept-Language", "en-US")
         .send()
+        .await;
+
+    if let Ok(response) = google_response
+        && response.status().is_success()
+    {
+        let body = response
+            .text()
+            .await
+            .map_err(|e| format!("Failed to read Google response: {e}"))?;
+        let results = parse_google_results(&body)?;
+        if !results.is_empty() {
+            return Ok(json!(results));
+        }
+    }
+
+    // Google currently returns a JavaScript-only shell to non-browser clients.
+    // Keep the public search endpoint useful by falling back to Bing's HTML
+    // results and unwrapping its redirect URLs into the destination links.
+    let response = client
+        .client()
+        .get("https://www.bing.com/search")
+        .query(&[("q", query)])
+        .header(USER_AGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36")
+        .header("Accept-Language", "en-US")
+        .send()
         .await
-        .map_err(|e| format!("HTTP error: {}", e))?;
-    let body = resp
+        .map_err(|e| format!("Google and Bing search requests failed: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!("Bing returned HTTP {}", response.status()));
+    }
+    let body = response
         .text()
         .await
-        .map_err(|e| format!("Failed to read body: {}", e))?;
+        .map_err(|e| format!("Failed to read Bing response: {e}"))?;
+    let results = parse_bing_results(&body)?;
+    if results.is_empty() {
+        return Err("No results returned by Google or Bing".to_string());
+    }
+    Ok(json!(results))
+}
 
-    let document = Html::parse_document(&body);
+fn parse_google_results(body: &str) -> Result<Vec<Value>, String> {
+    let document = Html::parse_document(body);
     let result_sel = Selector::parse("div.g, div[data-hveid]")
-        .or_else(|_| Selector::parse("a"))
-        .map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
+        .map_err(|error| format!("Invalid Google result selector: {error:?}"))?;
     let link_sel =
-        Selector::parse("a").map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
-    let h3_sel =
-        Selector::parse("h3").map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
+        Selector::parse("a").map_err(|error| format!("Invalid Google link selector: {error:?}"))?;
+    let h3_sel = Selector::parse("h3")
+        .map_err(|error| format!("Invalid Google title selector: {error:?}"))?;
 
-    let mut results: Vec<Value> = Vec::new();
+    let mut results = Vec::new();
     for node in document.select(&result_sel) {
-        let link = node
-            .select(&link_sel)
-            .find_map(|a| a.value().attr("href"))
-            .and_then(|h| h.strip_prefix("/url?q="))
-            .map(|h| h.split('&').next().unwrap_or(h).to_string());
         let title = node
             .select(&h3_sel)
             .next()
             .map(|h| h.text().collect::<String>());
-        if title.is_some() && link.is_some() {
-            results.push(json!({
-                "title": title.unwrap_or_default(),
-                "description": "",
-                "link": link.unwrap_or_default(),
-            }));
+        let link = node
+            .select(&link_sel)
+            .find_map(|a| a.value().attr("href"))
+            .and_then(|href| {
+                href.strip_prefix("/url?q=")
+                    .or_else(|| href.strip_prefix("/url?url="))
+                    .map(|url| url.split('&').next().unwrap_or(url).to_string())
+                    .or_else(|| {
+                        if href.starts_with("http://") || href.starts_with("https://") {
+                            Some(href.to_string())
+                        } else {
+                            None
+                        }
+                    })
+            });
+        if let (Some(title), Some(link)) = (title, link) {
+            results.push(json!({ "title": title, "description": "", "link": link }));
         }
-        if results.len() >= 10 {
+        if results.len() == 10 {
             break;
         }
     }
+    Ok(results)
+}
 
-    Ok(json!(results))
+fn parse_bing_results(body: &str) -> Result<Vec<Value>, String> {
+    let document = Html::parse_document(body);
+    let result_sel = Selector::parse("li.b_algo")
+        .map_err(|error| format!("Invalid Bing result selector: {error:?}"))?;
+    let title_sel = Selector::parse("h2 a")
+        .map_err(|error| format!("Invalid Bing title selector: {error:?}"))?;
+    let description_sel = Selector::parse(".b_caption p")
+        .map_err(|error| format!("Invalid Bing description selector: {error:?}"))?;
+
+    let mut results = Vec::new();
+    for node in document.select(&result_sel) {
+        let Some(anchor) = node.select(&title_sel).next() else {
+            continue;
+        };
+        let Some(href) = anchor.value().attr("href") else {
+            continue;
+        };
+        let Some(link) = bing_destination(href) else {
+            continue;
+        };
+        let title = anchor.text().collect::<String>().trim().to_string();
+        if title.is_empty() {
+            continue;
+        }
+        let description = node
+            .select(&description_sel)
+            .next()
+            .map(|p| p.text().collect::<String>().trim().to_string())
+            .unwrap_or_default();
+        results.push(json!({ "title": title, "description": description, "link": link }));
+        if results.len() == 10 {
+            break;
+        }
+    }
+    Ok(results)
+}
+
+fn bing_destination(href: &str) -> Option<String> {
+    let parsed = url::Url::parse(href).ok()?;
+    if parsed
+        .host_str()
+        .is_some_and(|host| host.ends_with("bing.com"))
+    {
+        let redirect = parsed.query_pairs().find(|(key, _)| key == "u")?.1;
+        let encoded = redirect.strip_prefix("a1")?;
+        let decoded = URL_SAFE_NO_PAD.decode(encoded).ok()?;
+        return String::from_utf8(decoded).ok();
+    }
+    (parsed.scheme() == "http" || parsed.scheme() == "https").then(|| parsed.to_string())
 }
 
 /// YouTube search via yt-dlp flat playlist (real results, scraping).
@@ -288,4 +381,20 @@ fn urlencode(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bing_results_unwrap_redirects_and_keep_snippets() -> Result<(), String> {
+        let html = r#"<li class="b_algo"><h2><a href="https://www.bing.com/ck/a?u=a1aHR0cHM6Ly9leGFtcGxlLmNvbS8">Example result</a></h2><div class="b_caption"><p>A useful summary.</p></div></li>"#;
+        let results = parse_bing_results(html)?;
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["title"], "Example result");
+        assert_eq!(results[0]["description"], "A useful summary.");
+        assert_eq!(results[0]["link"], "https://example.com/");
+        Ok(())
+    }
 }

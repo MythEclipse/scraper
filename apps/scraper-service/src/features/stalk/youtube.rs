@@ -14,6 +14,8 @@ pub async fn handler(
     let params = validate(params)?;
     let username = params
         .username
+        .or(params.user_id)
+        .or(params.userid)
         .ok_or_else(|| AppError::BadRequest("Missing 'username' parameter".to_string()))?;
     Ok((
         StatusCode::OK,

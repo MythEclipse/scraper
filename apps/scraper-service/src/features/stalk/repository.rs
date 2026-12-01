@@ -66,7 +66,12 @@ pub async fn fetch_github_stalk(username: &str) -> Result<Value, String> {
 /// YouTube channel stalk: parse ytInitialData JSON from channel page.
 /// Fetches the `/<handle>/videos` subpage (richGridRenderer with lockupViewModel).
 pub async fn fetch_youtube_stalk(username: &str) -> Result<Value, String> {
-    let url = format!("https://youtube.com/@{username}/videos?hl=en&gl=US");
+    let channel_path = if username.starts_with("UC") {
+        format!("channel/{username}/videos")
+    } else {
+        format!("@{}/videos", username.trim_start_matches('@'))
+    };
+    let url = format!("https://www.youtube.com/{channel_path}?hl=en&gl=US");
 
     let resp = http_client().map_err(|error| error.to_string())?
         .client()
