@@ -82,9 +82,9 @@ async fn status_json_describes_the_whole_public_surface() -> Result<(), Box<dyn 
         json["service"]["documented_operations"]
             .as_u64()
             .unwrap_or(0)
-            >= 80
+            >= 79
     );
-    assert!(json["counts"]["total"].as_u64().unwrap_or(0) >= 80);
+    assert!(json["counts"]["total"].as_u64().unwrap_or(0) >= 79);
 
     // The dashboard tells the operator where the numbers live, so a restart
     // that silently loses history is visible rather than inferred.
@@ -223,8 +223,6 @@ async fn openapi_document_covers_every_mounted_module() -> Result<(), Box<dyn st
         "/api/anime2",
         "/api/komik/genre_list",
         "/download",
-        "/download/terabox",
-        "/proxy/terabox",
         "/misc/server-info",
         "/stalk/github",
         "/search/bmkg",
@@ -233,6 +231,23 @@ async fn openapi_document_covers_every_mounted_module() -> Result<(), Box<dyn st
         "/health",
     ] {
         assert!(paths.contains_key(path), "OpenAPI is missing `{path}`");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn endpoints_without_the_terabox_resolver_are_not_advertised_or_mounted()
+-> Result<(), Box<dyn std::error::Error>> {
+    let openapi = get_json("/api-docs/openapi.json").await?;
+    let paths = openapi["paths"].as_object().ok_or("paths is an object")?;
+
+    for path in ["/download/terabox", "/proxy/terabox"] {
+        assert!(
+            !paths.contains_key(path),
+            "OpenAPI still advertises `{path}`"
+        );
+        let (status, _, _) = get(path).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "`{path}` is still mounted");
     }
     Ok(())
 }

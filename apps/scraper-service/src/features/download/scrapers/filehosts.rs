@@ -1,4 +1,4 @@
-//! //! Direct-link extractors for file hosts: MEGA, TeraBox, MediaFire, Google Drive,
+//! //! Direct-link extractors for file hosts: MEGA, MediaFire, Google Drive,
 //! PixelDrain, DoodStream, KrakenFiles.
 
 use std::borrow::Cow;
@@ -14,7 +14,7 @@ use crate::features::download::model::{DownloadResult, MediaItem, MediaType};
 
 use super::patterns::{
     H1, KRAKENFILES_ID, MEDIAFIRE_CDN, MEDIAFIRE_DOWNLOAD_LINK, MEDIAFIRE_ID_PARAM,
-    MEDIAFIRE_VIEWER_DATA, MEGA_FILE_ID, PIXELDRAIN_ID, TERABOX_HOST, TERABOX_SURL,
+    MEDIAFIRE_VIEWER_DATA, MEGA_FILE_ID, PIXELDRAIN_ID,
 };
 use super::shared::format_filesize;
 use aes::cipher::BlockCipherDecrypt;
@@ -206,165 +206,6 @@ fn decrypt_aes_128_cbc(key: &[u8], _iv: &[u8], enc: &str) -> Option<String> {
     // One allocation: trim the "MEGA" prefix straight into the owned String.
     let decoded = String::from_utf8_lossy(&result);
     Some(decoded.trim_start_matches("MEGA").to_string())
-}
-
-pub async fn fetch_terabox(url: &str) -> Result<DownloadResult, ScrapingError> {
-    let pattern = TERABOX_SURL.get()?;
-
-    let mut surl = pattern
-        .captures(url)
-        .and_then(|c| c.get(1))
-        .map(|m| m.as_str().to_string());
-
-    if surl.is_none() {
-        // Try resolving redirect
-        if !TERABOX_HOST.get()?.is_match(url) {
-            return Ok(DownloadResult::error("Invalid TeraBox URL."));
-        }
-
-        let client = http_client()?;
-        let resp = client
-            .client()
-            .get(url)
-            .header(USER_AGENT, "Mozilla/5.0")
-            .timeout(Duration::from_secs(15))
-            .send()
-            .await
-            .map_err(|e| ScrapingError::Http(format!("TeraBox redirect fetch failed: {}", e)))?;
-
-        let request_url = resp.url().to_string();
-        surl = pattern
-            .captures(&request_url)
-            .and_then(|c| c.get(1))
-            .map(|m| m.as_str().to_string());
-    }
-
-    let surl = surl.ok_or_else(|| ScrapingError::Http("SURL not found.".to_string()))?;
-
-    // Call local TeraBox resolver (Playwright + residential proxy + cookies)
-    let resolver_url = std::env::var("TERABOX_RESOLVER_URL")
-        .unwrap_or_else(|_| "http://127.0.0.1:4092".to_string());
-    let resolve_url = format!("{}/resolve?surl={}", resolver_url, surl);
-
-    let client = http_client()?;
-    let resp = client
-        .client()
-        .get(&resolve_url)
-        .header(USER_AGENT, "Mozilla/5.0")
-        .timeout(Duration::from_secs(60))
-        .send()
-        .await
-        .map_err(|e| ScrapingError::Http(format!("TeraBox resolver fetch failed: {}", e)))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        return Ok(DownloadResult::error(format!(
-            "TeraBox resolver returned HTTP {}: {}",
-            status, body
-        )));
-    }
-
-    let data: serde_json::Value = resp
-        .json()
-        .await
-        .map_err(|e| ScrapingError::Http(format!("TeraBox resolver JSON parse failed: {}", e)))?;
-
-    if let Some(error) = data.get("error").and_then(|v| v.as_str()) {
-        return Ok(DownloadResult::error(error));
-    }
-
-    let file_name = data
-        .get("file_name")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-
-    let mut result = DownloadResult::success(file_name.clone());
-    result.provider = Some("terabox".to_string());
-    result.thumbnail = data
-        .get("thumbnail")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-
-    // Primary download link.
-    //
-    // IMPORTANT: the resolver's download_link is a raw terabox dlink that
-    // 403s with {"error_code":31045,"user not exists"} when fetched WITHOUT
-    // cookies — even from residential IPs. So we rewrite the public URL to
-    // OUR OWN /proxy/terabox streaming endpoint (which forwards the resolver's
-    // cookie-authenticated stream through the public API). This is the only
-    // way users get a link that actually downloads.
-    // The public API base that users can reach. `CONFIG.urls.site_url` is the
-    // main site (hub → 4003) — NOT the scraper API domain. Use an explicit
-    // env override (TERABOX_PUBLIC_BASE_URL), falling back to the scraper's
-    // own public domain via site_url only when it's clearly the API host.
-    let public_base = std::env::var("TERABOX_PUBLIC_BASE_URL").unwrap_or_else(|_| {
-        let site = crate::config::CONFIG.urls.site_url.clone();
-        if site.contains("scraper") || site.contains("api") {
-            site
-        } else {
-            // default to the scraper API subdomain (this API's public host)
-            "https://api.asepharyana.my.id".to_string()
-        }
-    });
-    let proxy_dl = format!("{}/proxy/terabox?surl={}", public_base, surl);
-    if let Some(download_url) = data.get("download_link").and_then(|v| v.as_str()) {
-        let size_bytes = data.get("file_size").and_then(|v| v.as_u64()).unwrap_or(0);
-
-        // PRIMARY = the cookie-authenticated public proxy. The raw terabox
-        // dlink is only a secondary entry — it 403s without cookies, so it
-        // must NOT be the first link users see.
-        result.media.push(MediaItem {
-            url: proxy_dl.clone(),
-            quality: None,
-            file_type: Some(MediaType::File),
-            extension: None,
-            thumbnail: None,
-            file_size: Some(format_filesize(size_bytes)),
-            size_bytes: Some(size_bytes),
-            frame_width: None,
-            frame_height: None,
-            note: Some("Direct download via cookie-authenticated proxy (works).".into()),
-        });
-        result.media.push(MediaItem {
-            url: download_url.to_string(),
-            quality: None,
-            file_type: Some(MediaType::File),
-            extension: None,
-            thumbnail: None,
-            file_size: Some(format_filesize(size_bytes)),
-            size_bytes: Some(size_bytes),
-            frame_width: None,
-            frame_height: None,
-            note: Some("Raw CDN link (may require a TeraBox session cookie).".into()),
-        });
-
-        // Directory: add child file links
-        if let Some(files) = data.get("files").and_then(|v| v.as_array()) {
-            for f in files {
-                if let Some(furl) = f.get("download_link").and_then(|v| v.as_str()) {
-                    let fsize = f.get("file_size").and_then(|v| v.as_u64()).unwrap_or(0);
-                    result.media.push(MediaItem {
-                        url: furl.to_string(),
-                        quality: None,
-                        file_type: Some(MediaType::File),
-                        extension: None,
-                        thumbnail: None,
-                        file_size: Some(format_filesize(fsize)),
-                        size_bytes: Some(fsize),
-                        frame_width: None,
-                        frame_height: None,
-                        note: f
-                            .get("file_name")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.to_string()),
-                    });
-                }
-            }
-        }
-    }
-
-    Ok(result)
 }
 
 pub async fn fetch_doodstream(url: &str) -> Result<DownloadResult, ScrapingError> {
@@ -635,7 +476,7 @@ pub async fn fetch_gdrive(url: &str) -> Result<DownloadResult, ScrapingError> {
 
 pub async fn fetch_mediafire(url: &str) -> Result<DownloadResult, ScrapingError> {
     let client = http_client()?;
-    let html = client
+    let response = client
         .client()
         .get(url)
         .header(
@@ -646,7 +487,14 @@ pub async fn fetch_mediafire(url: &str) -> Result<DownloadResult, ScrapingError>
         .timeout(Duration::from_secs(20))
         .send()
         .await
-        .map_err(|e| ScrapingError::Http(format!("MediaFire fetch failed: {}", e)))?
+        .map_err(|e| ScrapingError::Http(format!("MediaFire fetch failed: {}", e)))?;
+    if !response.status().is_success() {
+        return Err(ScrapingError::Http(format!(
+            "MediaFire returned HTTP {}",
+            response.status()
+        )));
+    }
+    let html = response
         .text()
         .await
         .map_err(|e| ScrapingError::Http(format!("MediaFire response read failed: {}", e)))?;
@@ -658,6 +506,11 @@ pub async fn fetch_mediafire(url: &str) -> Result<DownloadResult, ScrapingError>
         .next()
         .and_then(|el| el.value().attr("href"))
         .map(|s| s.to_string());
+    let Some(download_url) = download_url else {
+        return Err(ScrapingError::Http(
+            "No MediaFire download link found in the response".to_string(),
+        ));
+    };
 
     let title = {
         let title_sel = H1.get()?;
@@ -670,22 +523,18 @@ pub async fn fetch_mediafire(url: &str) -> Result<DownloadResult, ScrapingError>
     Ok(DownloadResult {
         title,
         status: crate::features::download::model::DownloadStatus::Success,
-        media: download_url
-            .map(|u| {
-                vec![MediaItem {
-                    url: u,
-                    quality: None,
-                    file_type: Some(MediaType::File),
-                    extension: None,
-                    thumbnail: None,
-                    file_size: None,
-                    size_bytes: None,
-                    frame_width: None,
-                    frame_height: None,
-                    note: None,
-                }]
-            })
-            .unwrap_or_default(),
+        media: vec![MediaItem {
+            url: download_url,
+            quality: None,
+            file_type: Some(MediaType::File),
+            extension: None,
+            thumbnail: None,
+            file_size: None,
+            size_bytes: None,
+            frame_width: None,
+            frame_height: None,
+            note: None,
+        }],
         provider: Some("mediafire".to_string()),
         author: None,
         thumbnail: None,

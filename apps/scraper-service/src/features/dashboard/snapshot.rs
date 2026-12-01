@@ -451,7 +451,7 @@ mod tests {
             assert!(tags.contains(&tag), "catalog is missing the `{tag}` module");
         }
         assert!(
-            CATALOG.len() >= 80,
+            CATALOG.len() >= 79,
             "catalog looks truncated: {}",
             CATALOG.len()
         );
@@ -467,7 +467,7 @@ mod tests {
                 == snap.counts.total
         );
         assert!(
-            snap.counts.total >= 80,
+            snap.counts.total >= 79,
             "monitor is missing endpoints: {}",
             snap.counts.total
         );

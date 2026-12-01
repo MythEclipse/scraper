@@ -45,8 +45,6 @@ patterns! {
 
     // ── File hosts ────────────────────────────────────────────────────────
     MEGA_FILE_ID: Regex = r"file/([^#]+)";
-    TERABOX_HOST: Regex = r"^https?://(?:www\.|1024)?terabox(?:app)?\.com";
-    TERABOX_SURL: Regex = r"^https?://(?:www\.|1024)?terabox(?:app)?\.com/.*[?&]?surl=([a-zA-Z0-9_-]+)";
     PIXELDRAIN_ID: Regex = r"/[de]/([a-zA-Z0-9]+)";
     KRAKENFILES_ID: Regex = r"krakenfiles\.com/v/([A-Za-z0-9_-]+)";
     MEDIAFIRE_CDN: Regex = r"\$\.get\('([^']+)',";

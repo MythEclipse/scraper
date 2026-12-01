@@ -48,7 +48,6 @@ impl DownloaderRepository {
             Platform::Pinterest => self.download_pinterest(url).await,
             Platform::Reddit => self.download_reddit(url).await,
             Platform::Mega => self.download_mega(url).await,
-            Platform::TeraBox => self.download_terabox(url).await,
             Platform::GoogleDrive => self.download_gdrive(url).await,
             Platform::MediaFire => self.download_mediafire(url).await,
             Platform::PixelDrain => self.download_pixeldrain(url).await,
@@ -158,11 +157,6 @@ impl DownloaderRepository {
     /// MEGA.nz file link resolution.
     pub async fn download_mega(&self, url: &str) -> Result<DownloadResult, ScrapingError> {
         filehosts::fetch_mega(url).await
-    }
-
-    /// TeraBox / TeraFile direct link extraction.
-    pub async fn download_terabox(&self, url: &str) -> Result<DownloadResult, ScrapingError> {
-        filehosts::fetch_terabox(url).await
     }
 
     /// Google Drive direct download link.

@@ -16,7 +16,6 @@ pub enum Platform {
     Pinterest,
     Reddit,
     Mega,
-    TeraBox,
     GoogleDrive,
     MediaFire,
     PixelDrain,
@@ -61,10 +60,6 @@ const SIGNATURES: &[(&[&str], Platform)] = &[
     (&["reddit.com", "redd.it"], Platform::Reddit),
     (&["mega.nz", "mega.io"], Platform::Mega),
     (
-        &["terabox.com", "4funbox.com", "nfile.io"],
-        Platform::TeraBox,
-    ),
-    (
         &["drive.google.com", "docs.google.com"],
         Platform::GoogleDrive,
     ),
@@ -104,9 +99,8 @@ impl Platform {
     /// Returns [`Platform::Unknown`] when nothing matches.
     ///
     /// Matching runs against the parsed host with subdomain suffixes, never
-    /// against the raw URL text: `https://terabox.com/s/1` contains the
-    /// literal substring `x.com` (inside `terabox.com`), so a substring match
-    /// misclassifies every TeraBox link as Twitter.
+    /// against the raw URL text, where one provider hostname can contain
+    /// another provider signature as a substring.
     pub fn detect(url: &str) -> Self {
         let Some(host) = host_of(url) else {
             return Platform::Unknown;
@@ -129,7 +123,6 @@ impl Platform {
             Platform::Pinterest => "pinterest",
             Platform::Reddit => "reddit",
             Platform::Mega => "mega",
-            Platform::TeraBox => "terabox",
             Platform::GoogleDrive => "gdrive",
             Platform::MediaFire => "mediafire",
             Platform::PixelDrain => "pixeldrain",
@@ -210,15 +203,13 @@ mod tests {
 
     #[test]
     fn host_containing_another_platform_fragment_is_not_a_match() {
-        // "terabox.com" contains the literal substring "x.com", so a naive
-        // substring match routes every TeraBox link to the Twitter downloader.
         assert_eq!(
             Platform::detect("https://terabox.com/s/1"),
-            Platform::TeraBox
+            Platform::Unknown
         );
         assert_eq!(
             Platform::detect("https://www.terabox.com/s/1"),
-            Platform::TeraBox
+            Platform::Unknown
         );
         assert_eq!(
             Platform::detect("https://x.com/user/status/1"),

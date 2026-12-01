@@ -14,12 +14,4 @@ pub struct DownloadParams {
     pub merge: Option<String>,
 }
 
-/// Params for the TeraBox streaming proxy.
-#[derive(Debug, Deserialize, IntoParams, ZodSchema, Serialize)]
-pub struct TeraboxProxyParams {
-    #[zod(min_length(1), max_length(512))]
-    pub surl: String,
-    pub filename: Option<String>,
-}
-
-crate::impl_validated_request!(DownloadParams, TeraboxProxyParams);
+crate::impl_validated_request!(DownloadParams);

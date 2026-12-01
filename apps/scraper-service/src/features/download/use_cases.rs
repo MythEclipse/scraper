@@ -86,9 +86,6 @@ impl DownloaderUseCases {
     pub async fn download_mega(&self, url: &str) -> Result<DownloadResult, ScrapingError> {
         self.repository.download_mega(url).await
     }
-    pub async fn download_terabox(&self, url: &str) -> Result<DownloadResult, ScrapingError> {
-        self.repository.download_terabox(url).await
-    }
     pub async fn download_gdrive(&self, url: &str) -> Result<DownloadResult, ScrapingError> {
         self.repository.download_gdrive(url).await
     }
