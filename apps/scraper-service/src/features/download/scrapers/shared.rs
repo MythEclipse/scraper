@@ -151,9 +151,18 @@ pub(super) async fn run_playwright_scraper(
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()));
     let manifest_script = format!("{}/scrape_media.py", env!("CARGO_MANIFEST_DIR"));
+    let workspace_script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .map(|dir| dir.join("scrape_media.py").to_string_lossy().to_string());
+    let current_dir_script = std::env::current_dir()
+        .ok()
+        .map(|dir| dir.join("scrape_media.py").to_string_lossy().to_string());
     let mut candid = vec![
         exe_dir.map(|d| d.join("scrape_media.py").to_string_lossy().to_string()),
         Some(manifest_script),
+        workspace_script,
+        current_dir_script,
         Some("/home/code/scraper/scrape_media.py".to_string()),
     ];
     if let Some(rel) = std::env::var_os("SCRAPER_SCRIPT_DIR") {

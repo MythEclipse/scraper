@@ -212,40 +212,13 @@ pub async fn fetch_tiktok(url: &str) -> Result<DownloadResult, ScrapingError> {
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
 
-        if let Some(plays) = resp_json
-            .get("data")
-            .and_then(|d| d.get("plays").and_then(|v| v.as_array()))
-        {
-            for play in plays {
-                if let Some(play_url) = play.get("url").and_then(|v| v.as_str()) {
-                    result.media.push(MediaItem {
-                        url: play_url.to_string(),
-                        quality: play
-                            .get("quality")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.to_string()),
-                        file_type: Some(MediaType::Video),
-                        extension: Some("mp4".to_string()),
-                        thumbnail: None,
-                        file_size: play
-                            .get("size")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.to_string()),
-                        size_bytes: play
-                            .get("size")
-                            .and_then(|v| v.as_str())
-                            .and_then(|s| s.parse().ok()),
-                        frame_width: None,
-                        frame_height: None,
-                        note: None,
-                    });
-                }
-            }
-        }
+        append_tikwm_media(
+            &mut result,
+            resp_json.get("data").unwrap_or(&serde_json::Value::Null),
+        );
 
         if result.media.is_empty() {
-            result.message = Some("No download URLs found".to_string());
-            return Ok(result);
+            return Ok(DownloadResult::error("No download URLs found"));
         }
         return Ok(result);
     }
@@ -315,7 +288,7 @@ pub async fn fetch_tiktok(url: &str) -> Result<DownloadResult, ScrapingError> {
             }
 
             if result.media.is_empty() {
-                result.message = Some("No download URLs found".to_string());
+                return Ok(DownloadResult::error("No download URLs found"));
             }
             Ok(result)
         }
@@ -365,7 +338,7 @@ pub async fn fetch_tiktok(url: &str) -> Result<DownloadResult, ScrapingError> {
                     }
 
                     if result.media.is_empty() {
-                        result.message = Some("No download URLs found".to_string());
+                        return Ok(DownloadResult::error("No download URLs found"));
                     }
                     Ok(result)
                 }
@@ -383,6 +356,71 @@ pub async fn fetch_tiktok(url: &str) -> Result<DownloadResult, ScrapingError> {
                 }
             }
         }
+    }
+}
+
+fn append_tikwm_media(result: &mut DownloadResult, data: &serde_json::Value) {
+    if let Some(plays) = data.get("plays").and_then(|value| value.as_array()) {
+        for play in plays {
+            let Some(play_url) = play.get("url").and_then(|value| value.as_str()) else {
+                continue;
+            };
+            result.media.push(MediaItem {
+                url: play_url.to_string(),
+                quality: play
+                    .get("quality")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_string),
+                file_type: Some(MediaType::Video),
+                extension: Some("mp4".to_string()),
+                thumbnail: None,
+                file_size: play.get("size").and_then(|value| {
+                    value
+                        .as_str()
+                        .map(str::to_string)
+                        .or_else(|| value.as_u64().map(format_filesize))
+                }),
+                size_bytes: play
+                    .get("size")
+                    .and_then(|value| value.as_u64().or_else(|| value.as_str()?.parse().ok())),
+                frame_width: None,
+                frame_height: None,
+                note: None,
+            });
+        }
+        return;
+    }
+
+    // TikWM's current API returns direct play URLs as strings instead of the
+    // older `plays: [{ url, quality, size }]` array.
+    for (field, quality, size_field) in [
+        ("hdplay", "HD", "hd_size"),
+        ("play", "Standard", "size"),
+        ("wmplay", "Watermarked", "wm_size"),
+    ] {
+        let Some(url) = data.get(field).and_then(|value| value.as_str()) else {
+            continue;
+        };
+        if url.is_empty() || result.media.iter().any(|media| media.url == url) {
+            continue;
+        }
+        let size = data.get(size_field).and_then(|value| {
+            value
+                .as_u64()
+                .or_else(|| value.as_str()?.parse::<u64>().ok())
+        });
+        result.media.push(MediaItem {
+            url: url.to_string(),
+            quality: Some(quality.to_string()),
+            file_type: Some(MediaType::Video),
+            extension: Some("mp4".to_string()),
+            thumbnail: None,
+            file_size: size.map(format_filesize),
+            size_bytes: size,
+            frame_width: None,
+            frame_height: None,
+            note: None,
+        });
     }
 }
 
@@ -454,4 +492,32 @@ pub async fn fetch_tiktok_v2(url: &str) -> Result<DownloadResult, ScrapingError>
     }
 
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tikwm_current_play_fields_produce_direct_video_links() {
+        let data = serde_json::json!({
+            "play": "https://cdn.example/video.mp4",
+            "hdplay": "https://cdn.example/video-hd.mp4",
+            "wmplay": "https://cdn.example/video-watermarked.mp4",
+            "size": 1024,
+            "hd_size": 2048,
+            "wm_size": 512
+        });
+        let mut result = DownloadResult::success(Some("Test video".to_string()));
+
+        append_tikwm_media(&mut result, &data);
+
+        assert_eq!(result.media.len(), 3);
+        assert_eq!(result.media[0].quality.as_deref(), Some("HD"));
+        assert_eq!(result.media[0].size_bytes, Some(2048));
+        assert_eq!(result.media[1].quality.as_deref(), Some("Standard"));
+        assert_eq!(result.media[1].size_bytes, Some(1024));
+        assert_eq!(result.media[2].quality.as_deref(), Some("Watermarked"));
+        assert_eq!(result.media[2].size_bytes, Some(512));
+    }
 }

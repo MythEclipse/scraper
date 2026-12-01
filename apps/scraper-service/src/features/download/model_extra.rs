@@ -37,7 +37,7 @@ impl DownloadResponse {
         let msg = data.message.clone();
         Self {
             success,
-            status: 200,
+            status: if success { 200 } else { 400 },
             message: msg,
             data: Some(data),
         }
