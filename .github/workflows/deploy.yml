@@ -12,6 +12,14 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The payload travels through the FileDrop uploader, not over SSH. A `scp` of
+  # the 22 MB binary stalled for 19 minutes on 2026-12-01 with no output and no
+  # timeout of its own, leaving the run in_progress while nothing on the host
+  # had changed. An HTTPS GET with --max-time either completes or fails; it
+  # cannot sit there looking healthy.
+  UPLOADER_URL: ${{ vars.FILEDROP_URL || 'https://upload.asepharyana.my.id' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -74,10 +82,23 @@ jobs:
           cp "$BIN" payload/scraper
           # Read at runtime by the Playwright fallback, so it must travel too.
           cp scrape_media.py payload/scrape_media.py
+          # The deploy script travels INSIDE the payload: it comes from this
+          # checkout of the commit being released, and the host then needs no
+          # second transfer to obtain it.
+          cp scripts/deploy-direct.sh payload/deploy-direct.sh
+          tar -C payload -czf payload.tar.gz .
+          # The host verifies this before it unpacks anything, so a truncated
+          # or substituted download cannot reach the release dir.
+          sha256sum payload.tar.gz | cut -d' ' -f1 > payload.sha256
+          ls -l payload.tar.gz payload.sha256
+          cat payload.sha256
+
       - uses: actions/upload-artifact@v7
         with:
           name: scraper-release
-          path: payload/
+          path: |
+            payload.tar.gz
+            payload.sha256
           retention-days: 7
 
   deploy:
@@ -88,11 +109,31 @@ jobs:
     # event-based gate would still let a dispatch aimed at a branch deploy that
     # branch's `github.sha`. Verified on mcpedia on 2026-10-17.
     if: ${{ github.ref == 'refs/heads/main' }}
-    timeout-minutes: 90
+    timeout-minutes: 30
     steps:
-      # Checkout is required: the deploy script is scp'd from THIS checkout,
-      # never from the payload that is live on the VPS.
-      - uses: actions/checkout@v7
+      - name: Download the CI-built payload
+        uses: actions/download-artifact@v8
+        with:
+          name: scraper-release
+          path: dist
+
+      # One multipart POST, then the host pulls the bytes itself. `--fail`
+      # matters: without it curl exits 0 on a 413/429 and the run would go on
+      # to deploy whatever the uploader happened to return.
+      - name: Publish payload to the uploader
+        id: publish
+        run: |
+          set -euo pipefail
+          response="$(curl --fail --silent --show-error \
+            --retry 3 --retry-delay 2 --retry-all-errors \
+            --max-time 300 \
+            -F "file=@dist/payload.tar.gz" \
+            -F "fileName=scraper-payload.tar.gz" \
+            "$UPLOADER_URL/api/upload")"
+          echo "$response"
+          url="$(printf '%s' "$response" | jq -r '.download_url // empty')"
+          [ -n "$url" ] || { echo "uploader returned no download_url"; exit 1; }
+          echo "url=$url" >> "$GITHUB_OUTPUT"
 
       - name: Setup SSH
         env:
@@ -106,38 +147,47 @@ jobs:
           ssh-keygen -y -f ~/.ssh/id_ed25519 >/dev/null 2>&1 || { echo "SSH key invalid"; exit 1; }
           ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
 
-      - name: Copy deploy script to VPS
+      # SSH is used ONLY to run commands. No file crosses this channel: the host
+      # curls the payload and checks it against the digest CI computed.
+      #
+      # `curl --max-time` is what the old scp step lacked, and the checksum is
+      # what makes the download trustworthy — an HTML error page from a CDN
+      # edge hashes differently from the tarball and is rejected before tar.
+      - name: Deploy on the VPS
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
-        run: scp -o BatchMode=yes scripts/deploy-direct.sh "$VPS_USER@$VPS_HOST:/tmp/scraper-deploy-direct.sh"
-
-      - name: Download the CI-built binary
-        uses: actions/download-artifact@v8
-        with:
-          name: scraper-release
-          path: payload
-
-      # Ship the payload to a staging dir on the VPS. The deploy script unpacks
-      # from here and never compiles, so no toolchain is needed on the host.
-      - name: Upload payload to VPS
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-        run: |
-          ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" 'rm -rf /tmp/scraper-payload && mkdir -p /tmp/scraper-payload'
-          scp -o BatchMode=yes -r payload/. "$VPS_USER@$VPS_HOST:/tmp/scraper-payload/"
-          ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" 'chmod 0755 /tmp/scraper-payload/scraper && ls -l /tmp/scraper-payload'
-
-      - name: Deploy to VPS
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
+          PAYLOAD_URL: ${{ steps.publish.outputs.url }}
           DEPLOY_SHA: ${{ github.sha }}
           DEPLOY_REF: ${{ github.ref_name }}
         run: |
-          ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
-            "ARTIFACT_DIR=/tmp/scraper-payload bash /tmp/scraper-deploy-direct.sh '$DEPLOY_SHA' '$DEPLOY_REF'"
+          set -euo pipefail
+          expected="$(tr -d '[:space:]' < dist/payload.sha256)"
+          ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" bash -s -- \
+            "$PAYLOAD_URL" "$expected" "$DEPLOY_SHA" "$DEPLOY_REF" <<'REMOTE'
+          set -Eeuo pipefail
+          url="$1"; expected="$2"; sha="$3"; ref="$4"
+          work=/tmp/scraper-payload
+
+          rm -rf "$work" /tmp/scraper-payload.tar.gz
+          mkdir -p "$work"
+          # `-L` is required: /f/{id} answers 302 to the Telegram CDN, so without
+          # it curl writes an empty redirect body that fails the digest check.
+          curl -L --fail --silent --show-error \
+            --retry 3 --retry-delay 2 --retry-all-errors \
+            --max-time 300 --connect-timeout 20 \
+            -o /tmp/scraper-payload.tar.gz "$url"
+
+          actual="$(sha256sum /tmp/scraper-payload.tar.gz | cut -d' ' -f1)"
+          [ "$actual" = "$expected" ] \
+            || { echo "payload digest mismatch: got $actual want $expected"; exit 1; }
+
+          tar -C "$work" -xzf /tmp/scraper-payload.tar.gz
+          chmod 0755 "$work/scraper"
+          ls -l "$work"
+
+          ARTIFACT_DIR="$work" bash "$work/deploy-direct.sh" "$sha" "$ref"
+          REMOTE
 
       - name: Verify service state
         env:
@@ -147,9 +197,9 @@ jobs:
           ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
             "systemctl is-active scraper && systemctl show -p MainPID -p NRestarts -p ActiveEnterTimestamp -p ExecMainStartTimestamp --value scraper && readlink -f /opt/scraper/current && curl -fsS --max-time 10 http://127.0.0.1:4091/health"
 
-      - name: Remove deploy script
+      - name: Clean up the staging dir
         if: always()
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
-        run: ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" "rm -f /tmp/scraper-deploy-direct.sh"
+        run: ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" "rm -rf /tmp/scraper-payload /tmp/scraper-payload.tar.gz"

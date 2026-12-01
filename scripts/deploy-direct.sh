@@ -2,22 +2,26 @@
 #
 # Direct cargo + systemd deploy for scraper.
 #
-# .github/workflows/deploy.yml scps THIS file out of the checkout of the commit
-# being deployed and runs it on the VPS as:
+# .github/workflows/deploy.yml publishes THIS file, the binary and
+# scrape_media.py to the FileDrop uploader, then runs it on the VPS as:
 #
 #     bash /tmp/scraper-deploy-direct.sh <git-sha> <ref>
 #
-# The script is shipped from the checkout (never read from the running payload)
-# so the deploy logic always matches the commit that is being released.
+# Nothing is pushed over SSH any more. The runner fetches this script with curl
+# on the host, and the script fetches the payload the same way, so the only
+# transport is an HTTPS GET. The script still comes from the checkout of the
+# commit being deployed, never from the running payload, so the deploy logic
+# matches what is being released.
 #
 # Flow:
-#   1. clone <git-sha> into $RELEASES_DIR/<git-sha>
-#   2. cargo build --release --locked ON THE TARGET (glibc match with the host)
-#   3. copy the binary + scrape_media.py into the launcher dir
-#   4. restart the systemd unit
-#   5. health-check GET /health with curl --retry (no sleep loops)
-#   6. on failure: restore the previous binary, restart, re-check
-#   7. prune old releases (keeps $KEEP_RELEASES newest, never the active one)
+#   1. download the payload (binary + scrape_media.py) from ARTIFACT_URL
+#      — or clone <git-sha> into $RELEASES_DIR/<git-sha> when no artifact is
+#        supplied and build here (manual fallback)
+#   2. copy the binary + scrape_media.py into the launcher dir
+#   3. restart the systemd unit
+#   4. health-check GET /health with curl --retry (no sleep loops)
+#   5. on failure: restore the previous binary, restart, re-check
+#   6. prune old releases (keeps $KEEP_RELEASES newest, never the active one)
 #
 # Nix store paths are gone from this host, so the release directory is the only
 # unit of deployment and `current` is the symlink the systemd unit reads through.
@@ -99,7 +103,10 @@ command -v curl >/dev/null 2>&1 || die "curl not found on PATH"
 CARGO="$(resolve_cargo)" || CARGO=""
 log "user $(id -un) | cargo: ${CARGO:-<absent>} | artifact: ${ARTIFACT_DIR:-<none>}"
 
-command -v unzip >/dev/null 2>&1 || die "unzip not found on PATH (needed to unpack the CI artifact)"
+# The payload arrives as a gzipped tar (one HTTPS download), so the unpack
+# needs tar+gzip only. The old unzip requirement belonged to the zip artifact
+# shape that is no longer shipped.
+command -v tar >/dev/null 2>&1 || die "tar not found on PATH (needed to unpack the payload)"
 
 # ── state captured before we touch anything ────────────────────────────────
 PREV_TARGET=""
