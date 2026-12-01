@@ -86,8 +86,8 @@ impl AlqanimeRepository {
     }
 }
 
-impl AlqanimeRepository {
-    pub fn default() -> Self {
+impl Default for AlqanimeRepository {
+    fn default() -> Self {
         Self::new()
     }
 }
@@ -162,20 +162,14 @@ impl AlqanimeRepository {
             .await
     }
 
-    pub fn fetch_search_page(
+    pub async fn fetch_search_page(
         &self,
         query: &str,
         page: u32,
-    ) -> impl Future<
-        Output = Result<(Vec<SearchAnimeItem>, PaginationWithStringPages), ScrapingError>,
-    > + Send {
-        async move {
-            let html = self.fetch_html(&self.search_url(query, page)).await?;
-            AlqanimeRepository::parse_blocking(move || {
-                alqanime_parser::parse_search_page(&html, page)
-            })
+    ) -> Result<(Vec<SearchAnimeItem>, PaginationWithStringPages), ScrapingError> {
+        let html = self.fetch_html(&self.search_url(query, page)).await?;
+        AlqanimeRepository::parse_blocking(move || alqanime_parser::parse_search_page(&html, page))
             .await
-        }
     }
 
     pub async fn fetch_latest_page(

@@ -116,7 +116,7 @@ mod tests {
     fn compute_attempts_curve() {
         // 100ms base, 2x, 1s max, 5s budget → roughly 6 attempts.
         let n = compute_attempts(100, 1, 2.0, 5);
-        assert!(n >= 4 && n <= 8, "got {n}");
+        assert!((4..=8).contains(&n), "got {n}");
     }
 
     #[test]

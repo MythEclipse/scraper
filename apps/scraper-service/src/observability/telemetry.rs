@@ -6,12 +6,13 @@
 //! answer "which endpoints are alive right now". This module keeps that answer
 //! in-process.
 //!
-//! Every request that reaches a real route is folded into a lock-free counter
+//! Every request that reaches a real route is folded into an atomic counter
 //! set keyed by `METHOD /matched/path`. The key is the route *template*, not the
 //! request URI: `/api/anime/detail/{slug}` is one series, not one per slug, so
-//! the registry cannot grow with traffic. Recording costs a `DashMap` lookup and
-//! a handful of relaxed atomic adds; nothing allocates on the request path after
-//! the key is built.
+//! the registry cannot grow with path parameters. Plugin routes resolve to an
+//! index in a fixed counter array using borrowed method/path slices: no key
+//! allocation, map lock, or reference counting is needed for those requests.
+//! Unregistered routes and historical Redis rows use a separate sparse map.
 //!
 //! The dashboard's own plumbing (`/`, `/api/status`, `/docs*`, `/favicon.*`) is
 //! skipped: it polls itself every few seconds and would otherwise dominate its
@@ -25,16 +26,18 @@
 //! shows lifetime numbers across restarts while the request path never touches
 //! the network.
 
-use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock};
+mod registry;
+
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use tokio::sync::Mutex;
 
 use axum::extract::{MatchedPath, Request};
 use axum::middleware::Next;
 use axum::response::Response;
-use dashmap::DashMap;
 use serde::Serialize;
+
+use registry::EndpointRegistry;
 
 /// Throughput is a 60-slot ring of one-second buckets.
 const WINDOW_SLOTS: usize = 60;
@@ -47,14 +50,21 @@ const UNMATCHED_PATH: &str = "(unmatched)";
 static STARTED_AT: LazyLock<Instant> = LazyLock::new(Instant::now);
 static STARTED_AT_MS: LazyLock<u64> = LazyLock::new(unix_ms);
 
-/// One counter set per route template.
-static ENDPOINTS: LazyLock<DashMap<String, Arc<EndpointMetrics>>> = LazyLock::new(DashMap::new);
+/// Cold route metadata and hot counters occupy separate, index-aligned arrays.
+static ENDPOINTS: LazyLock<EndpointRegistry> = LazyLock::new(|| {
+    EndpointRegistry::new(
+        crate::core::plugin::endpoints()
+            .iter()
+            .filter(|endpoint| !is_dashboard_path(endpoint.path))
+            .map(|endpoint| (endpoint.method, endpoint.path)),
+    )
+});
 
 /// Where the counters came from, for the dashboard footer.
 ///
 /// `memory` means Redis was unreachable or empty at boot and the numbers are
 /// this process only; `redis` means they include history from earlier runs.
-static PERSISTENCE: LazyLock<Mutex<&'static str>> = LazyLock::new(|| Mutex::new("memory"));
+static PERSISTENT: AtomicBool = AtomicBool::new(false);
 
 /// Ring of `(second, count)` buckets for the "requests in the last minute" tile.
 static WINDOW_SECS: [AtomicU64; WINDOW_SLOTS] = [const { AtomicU64::new(0) }; WINDOW_SLOTS];
@@ -87,6 +97,7 @@ pub fn now_ms() -> u64 {
 pub fn init() {
     LazyLock::force(&STARTED_AT);
     LazyLock::force(&STARTED_AT_MS);
+    LazyLock::force(&ENDPOINTS);
 }
 
 /// Seed the registry from the counters Redis kept from earlier runs.
@@ -103,7 +114,7 @@ pub fn hydrate(
 ) {
     let restored = persisted.len();
     for (key, row) in persisted {
-        entry_for(&key).seed(&row);
+        ENDPOINTS.seed(&key, &row);
     }
 
     tracing::info!(
@@ -120,14 +131,16 @@ pub fn hydrate(
 /// from how much history was found: a fresh Redis with no keys is still a
 /// working store, and labelling it `memory` told the operator the opposite.
 pub fn mark_persistent() {
-    if let Ok(mut slot) = PERSISTENCE.try_lock() {
-        *slot = "redis";
-    }
+    PERSISTENT.store(true, Ordering::Relaxed);
 }
 
 /// Which store the counters are backed by: `redis` or `memory`.
 pub fn persistence() -> &'static str {
-    PERSISTENCE.try_lock().map(|slot| *slot).unwrap_or("memory")
+    if PERSISTENT.load(Ordering::Relaxed) {
+        "redis"
+    } else {
+        "memory"
+    }
 }
 
 /// How long a stored observation stays authoritative.
@@ -162,7 +175,7 @@ fn stale_after_ms() -> u64 {
 /// * `warn`  — the last call returned 4xx: the route is alive but the request
 ///   was rejected (usually a missing query parameter).
 /// * `ok`    — the last call succeeded.
-/// * `stale` — the last observation is older than [`DEFAULT_STALE_AFTER_SECS`],
+/// * `stale` — the last observation is older than the configured staleness window,
 ///   so none of the above can be asserted any more. The row still shows the
 ///   historical error rate and status code; only the live verdict is withheld.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -177,10 +190,12 @@ pub enum Health {
 
 /// Mutable counters for one route template.
 ///
-/// Every field is an atomic, so a request never waits on the registry and a
-/// snapshot never blocks a request.
+/// Every field is an atomic, so updating or reading a resolved counter does not
+/// require a lock.
 #[derive(Debug, Default)]
 pub struct EndpointMetrics {
+    /// Preserve lazy visibility even though plugin counters are preallocated.
+    observed: AtomicBool,
     requests: AtomicU64,
     ok: AtomicU64,
     client_errors: AtomicU64,
@@ -198,6 +213,7 @@ pub struct EndpointMetrics {
 impl EndpointMetrics {
     /// A request entered the handler. Paired with [`Self::finish`].
     pub fn start(&self) {
+        self.observed.store(true, Ordering::Relaxed);
         self.in_flight.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -232,6 +248,7 @@ impl EndpointMetrics {
     /// latencies are restored as totals so the average stays a lifetime average
     /// instead of restarting from this process's first request.
     fn seed(&self, row: &super::status_store::PersistedEndpoint) {
+        self.observed.store(true, Ordering::Relaxed);
         self.requests.fetch_add(row.requests, Ordering::Relaxed);
         self.ok.fetch_add(row.ok, Ordering::Relaxed);
         self.client_errors
@@ -353,15 +370,6 @@ pub struct ServiceStats {
     pub error_rate: f64,
 }
 
-/// Resolve (or create) the counter set for `key`.
-fn entry_for(key: &str) -> Arc<EndpointMetrics> {
-    if let Some(existing) = ENDPOINTS.get(key) {
-        return Arc::clone(&existing);
-    }
-    let fresh = Arc::new(EndpointMetrics::default());
-    Arc::clone(ENDPOINTS.entry(key.to_owned()).or_insert(fresh).value())
-}
-
 /// Route templates the dashboard itself serves and polls.
 ///
 /// Recording them would make the monitor's own five-second polling the busiest
@@ -402,7 +410,7 @@ fn throughput_last_minute(now: u64) -> u64 {
     total
 }
 
-/// Per-second request counts for the last [`WINDOW_SLOTS`] seconds, oldest
+/// Per-second request counts for the last 60 seconds, oldest
 /// first, as `(unix_second, count)`.
 ///
 /// Empty seconds are reported as `0` rather than omitted: the chart needs a
@@ -427,17 +435,12 @@ pub fn throughput_series(now: u64) -> Vec<(u64, u64)> {
 
 /// Snapshot of every route template that has seen traffic.
 pub fn snapshot_all() -> Vec<EndpointSnapshot> {
-    ENDPOINTS
-        .iter()
-        .map(|entry| entry.value().snapshot(entry.key()))
-        .collect()
+    ENDPOINTS.snapshot_all()
 }
 
 /// Snapshot of one route template, if it has seen traffic.
 pub fn snapshot_of(key: &str) -> Option<EndpointSnapshot> {
-    ENDPOINTS
-        .get(key)
-        .map(|entry| entry.value().snapshot(entry.key()))
+    ENDPOINTS.snapshot_of(key)
 }
 
 /// Aggregate totals across every route template.
@@ -454,14 +457,13 @@ pub fn service_stats() -> ServiceStats {
         error_rate: 0.0,
     };
 
-    for entry in ENDPOINTS.iter() {
-        let metrics = entry.value();
+    ENDPOINTS.for_each(|_, metrics| {
         stats.requests_total += metrics.requests.load(Ordering::Relaxed);
         stats.ok += metrics.ok.load(Ordering::Relaxed);
         stats.client_errors += metrics.client_errors.load(Ordering::Relaxed);
         stats.server_errors += metrics.server_errors.load(Ordering::Relaxed);
         stats.in_flight += metrics.in_flight.load(Ordering::Relaxed);
-    }
+    });
 
     stats.requests_last_minute = throughput_last_minute(unix_secs());
     stats.error_rate = if stats.requests_total == 0 {
@@ -475,21 +477,20 @@ pub fn service_stats() -> ServiceStats {
 /// Axum middleware: time every request and fold it into the registry.
 ///
 /// Applied to the whole router, so it must stay allocation-light on the happy
-/// path — one key `String`, one `DashMap` probe, relaxed atomics.
+/// path: borrowed route lookup and relaxed atomics for registered plugins.
 pub async fn telemetry_middleware(req: Request, next: Next) -> Response {
     let method = req.method().as_str();
     let path = req
         .extensions()
         .get::<MatchedPath>()
-        .map(|matched| matched.as_str().to_owned())
-        .unwrap_or_else(|| UNMATCHED_PATH.to_owned());
+        .map(|matched| matched.as_str())
+        .unwrap_or(UNMATCHED_PATH);
 
-    if is_dashboard_path(&path) {
+    if is_dashboard_path(path) {
         return next.run(req).await;
     }
 
-    let key = format!("{method} {path}");
-    let metrics = entry_for(&key);
+    let metrics = ENDPOINTS.for_route(method, path);
 
     metrics.start();
     let start = Instant::now();

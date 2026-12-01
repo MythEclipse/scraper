@@ -19,7 +19,7 @@ use super::shared::run_ytdlp_json;
 use super::social::fetch_snapsave;
 
 pub async fn fetch_all_in_one(url: &str) -> Result<DownloadResult, ScrapingError> {
-    let client = http_client();
+    let client = http_client()?;
     let headers = {
         let mut h = HeaderMap::new();
         h.insert("user-agent", HeaderValue::from_static(
@@ -142,7 +142,7 @@ pub async fn fetch_all_in_one(url: &str) -> Result<DownloadResult, ScrapingError
 
 pub async fn fetch_spotify(url: &str) -> Result<DownloadResult, ScrapingError> {
     // Validate Spotify URL
-    let re = &*SPOTIFY_URL;
+    let re = SPOTIFY_URL.get()?;
     let captures = re
         .captures(url)
         .ok_or_else(|| ScrapingError::Http("Invalid Spotify URL".to_string()))?;
@@ -161,7 +161,7 @@ pub async fn fetch_spotify(url: &str) -> Result<DownloadResult, ScrapingError> {
         resource_id
     );
     let oembed_title: Option<String> = {
-        let client = http_client();
+        let client = http_client()?;
         match client
             .client()
             .get(&oembed_url)
@@ -339,12 +339,13 @@ pub async fn fetch_videy(url: &str) -> Result<DownloadResult, ScrapingError> {
 /// Danbooru — returns direct image URL from post
 pub async fn fetch_danbooru(url: &str) -> Result<DownloadResult, ScrapingError> {
     let post_id = DANBOORU_POST_ID
+        .get()?
         .captures(url)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str())
         .ok_or_else(|| ScrapingError::Http("Invalid URL".to_string()))?;
 
-    let client = http_client();
+    let client = http_client()?;
     let resp = client
         .client()
         .get(format!("https://danbooru.donmai.us/posts/{}.json", post_id))

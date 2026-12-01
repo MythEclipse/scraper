@@ -1,10 +1,8 @@
 //! OpenTelemetry metrics initialization for the scraper service.
 //!
 //! Provides:
-//! - Global `MeterProvider` connected via OTLP gRPC to the metrics backend
+//! - Global `MeterProvider` connected via OTLP HTTP to the metrics backend
 //! - Standard HTTP server metrics middleware
-//!
-//! #![allow(clippy::all)]
 //!
 //! Environment:
 //!   OTEL_EXPORTER_OTLP_ENDPOINT  — default: http://localhost:4317
@@ -34,22 +32,23 @@ fn metrics_enabled() -> bool {
     *METRICS_ENABLED.get().unwrap_or(&false)
 }
 
-fn meter() -> &'static Meter {
+fn meter() -> Meter {
     METER
         .get()
-        .expect("OTel meter not initialized — call init_otel_metrics first")
+        .cloned()
+        .unwrap_or_else(|| global::meter("scraper-http-server"))
 }
 
 /// Initialize the global OTLP MeterProvider.
 /// Safe to call multiple times — subsequent calls are no-ops.
-pub fn init_otel_metrics() {
+pub fn init_otel_metrics() -> Result<(), String> {
     if METER.get().is_some() {
-        return;
+        return Ok(());
     }
 
     let otel_endpoint = std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT");
     let service_name = std::env::var("OTEL_SERVICE_NAME").unwrap_or_else(|_| "scraper-api".into());
-    let _ = METRICS_ENABLED.set(otel_endpoint.is_ok());
+    let enabled = otel_endpoint.is_ok();
 
     let m = if let Ok(endpoint) = otel_endpoint {
         let export_interval_ms: u64 = std::env::var("OTEL_METRICS_EXPORT_INTERVAL")
@@ -57,12 +56,12 @@ pub fn init_otel_metrics() {
             .and_then(|v| v.parse().ok())
             .unwrap_or(5000);
 
-        // Build the gRPC OTLP exporter
+        // Build the HTTP OTLP exporter.
         let exporter = opentelemetry_otlp::MetricExporter::builder()
             .with_http()
             .with_endpoint(endpoint.clone())
             .build()
-            .expect("Failed to create OTLP metric exporter");
+            .map_err(|error| format!("Failed to create OTLP metric exporter: {error}"))?;
 
         let reader = PeriodicReader::builder(exporter)
             .with_interval(std::time::Duration::from_millis(export_interval_ms))
@@ -88,6 +87,8 @@ pub fn init_otel_metrics() {
     };
 
     let _ = METER.set(m);
+    let _ = METRICS_ENABLED.set(enabled);
+    Ok(())
 }
 
 /// Shut down the global MeterProvider, flushing pending exports.

@@ -1187,7 +1187,7 @@ mod tests {
     }
 
     #[test]
-    fn page_markup_is_structurally_balanced() {
+    fn page_markup_is_structurally_balanced() -> Result<(), Box<dyn std::error::Error>> {
         // Regression: a bulk CSS replacement once dropped the opening `<style>`
         // tag, so every rule was served as visible body text. Nothing failed,
         // because no test looked at the document's structure.
@@ -1209,9 +1209,9 @@ mod tests {
         }
 
         // CSS must be inside a <style> element, not loose in the body.
-        let style_open = html.find("<style>").expect("opening <style> tag");
-        let style_close = html.find("</style>").expect("closing </style> tag");
-        let body = html.find("<body>").expect("body tag");
+        let style_open = html.find("<style>").ok_or("opening <style> tag")?;
+        let style_close = html.find("</style>").ok_or("closing </style> tag")?;
+        let body = html.find("<body>").ok_or("body tag")?;
         assert!(
             style_open < style_close && style_close < body,
             "the stylesheet must sit inside <head>, before <body>"
@@ -1223,6 +1223,7 @@ mod tests {
             !body_text.starts_with("<body>\n:root"),
             "CSS variables are being rendered as page text"
         );
+        Ok(())
     }
 
     #[test]

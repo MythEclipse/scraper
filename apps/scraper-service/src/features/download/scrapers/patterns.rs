@@ -1,39 +1,23 @@
 //! Compiled-once regexes and CSS selectors for the platform downloaders.
 //!
-//! Every pattern here is a compile-time literal, so it cannot fail at runtime.
-//! Each is held in a [`LazyLock`] so it is built once per process rather than
-//! recompiled on every request, and so no call site needs an `unwrap` on a
-//! value that is statically known to be valid.
+//! Literal patterns are validated by tests and compiled once per process.
+//! Compilation errors are propagated rather than panicking in a request.
 
-use std::sync::LazyLock;
-
+use crate::core::scraping::pattern::CachedPattern;
 use regex::Regex;
 use scraper::Selector;
-
-/// Build a compiled pattern from a literal, panicking only on a bad literal.
-trait FromLiteral: Sized {
-    fn from_literal(pattern: &str) -> Self;
-}
-
-impl FromLiteral for Regex {
-    fn from_literal(pattern: &str) -> Self {
-        Regex::new(pattern).expect("invalid regex literal")
-    }
-}
-
-impl FromLiteral for Selector {
-    fn from_literal(pattern: &str) -> Self {
-        // Both failures are typos in a literal, caught by the first test run.
-        Selector::parse(pattern).expect("invalid CSS selector literal")
-    }
-}
 
 macro_rules! patterns {
     ($($name:ident: $kind:ident = $pattern:expr;)*) => {
         $(
-            pub(super) static $name: LazyLock<$kind> =
-                LazyLock::new(|| $kind::from_literal($pattern));
+            pub(super) static $name: CachedPattern<$kind> = CachedPattern::new($pattern);
         )*
+        #[cfg(test)]
+        #[test]
+        fn literal_patterns_compile() -> Result<(), crate::core::error::ScrapingError> {
+            $($name.get()?;)*
+            Ok(())
+        }
     };
 }
 
@@ -87,6 +71,4 @@ patterns! {
     TIKTOK_EMBED_VIDEO_SRC_FIRST: Regex = r#"<video[^>]*src="([^"]+)"[^>]*data-testid="play-video""#;
     TIKTOK_EMBED_VIDEO_ANY: Regex = r#"<video[^>]*src="([^"]+)""#;
 
-    // ── Shared / detection ────────────────────────────────────────────────
-    THUMB_PATH: Regex = r"/thumb(\?|$)";
 }

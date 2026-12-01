@@ -5,5 +5,6 @@
 
 pub mod limiter;
 pub mod parsing_utils;
+pub mod pattern;
 pub mod proxy_fetch;
 pub mod retry;

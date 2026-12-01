@@ -21,6 +21,8 @@ use std::path::Path;
 /// compiled five `Regex`es per call, which is pure CPU on a per-request path.
 fn extract_youtube_id(url: &str) -> Option<String> {
     YOUTUBE_VIDEO_ID
+        .get()
+        .ok()?
         .captures(url)
         .and_then(|caps| caps.get(1))
         .map(|m| m.as_str().to_string())
@@ -137,71 +139,73 @@ pub async fn fetch_youtube_mp4(url: &str, quality: &str) -> Result<DownloadResul
             .unwrap_or("none");
         let has_audio = prog_acodec != "none" && !prog_acodec.is_empty();
         let has_video = prog_vcodec != "none" && !prog_vcodec.is_empty();
-        if let Some(purl) = prog_url {
-            if has_audio && has_video && purl.starts_with("http") {
-                let height = prog_data
-                    .get("height")
+        if let Some(purl) = prog_url
+            && has_audio
+            && has_video
+            && purl.starts_with("http")
+        {
+            let height = prog_data
+                .get("height")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(360);
+            // Only use the progressive format if it actually meets the
+            // requested quality. `best[height<=Q][ext=mp4]` can return a
+            // lower-height progressive (e.g. 360p when 720p was requested)
+            // because no 720p progressive exists; in that case fall through
+            // to the adaptive (bestvideo+bestaudio) path so the caller
+            // still gets the requested resolution.
+            let q_num: u64 = q.parse().unwrap_or(0);
+            if q_num != 0 && height < q_num {
+                // fall through to adaptive below
+            } else {
+                let ext = prog_data
+                    .get("ext")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("mp4");
+                let mut result = DownloadResult::success(
+                    prog_data
+                        .get("title")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string()),
+                );
+                result.author = prog_data
+                    .get("uploader")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                result.thumbnail = prog_data
+                    .get("thumbnail")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                result.duration = prog_data
+                    .get("duration")
                     .and_then(|v| v.as_u64())
-                    .unwrap_or(360);
-                // Only use the progressive format if it actually meets the
-                // requested quality. `best[height<=Q][ext=mp4]` can return a
-                // lower-height progressive (e.g. 360p when 720p was requested)
-                // because no 720p progressive exists; in that case fall through
-                // to the adaptive (bestvideo+bestaudio) path so the caller
-                // still gets the requested resolution.
-                let q_num: u64 = q.parse().unwrap_or(0);
-                if q_num != 0 && height < q_num {
-                    // fall through to adaptive below
-                } else {
-                    let ext = prog_data
-                        .get("ext")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("mp4");
-                    let mut result = DownloadResult::success(
-                        prog_data
-                            .get("title")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.to_string()),
-                    );
-                    result.author = prog_data
-                        .get("uploader")
-                        .and_then(|v| v.as_str())
-                        .map(|s| s.to_string());
-                    result.thumbnail = prog_data
+                    .map(|d| format!("{}s", d));
+                result.provider = Some("yt-dlp".to_string());
+                result.media.push(MediaItem {
+                    url: purl,
+                    quality: Some(format!("{}p", height)),
+                    file_type: Some(MediaType::Video),
+                    extension: Some(ext.to_string()),
+                    thumbnail: prog_data
                         .get("thumbnail")
                         .and_then(|v| v.as_str())
-                        .map(|s| s.to_string());
-                    result.duration = prog_data
-                        .get("duration")
+                        .map(|s| s.to_string()),
+                    file_size: prog_data
+                        .get("filesize")
                         .and_then(|v| v.as_u64())
-                        .map(|d| format!("{}s", d));
-                    result.provider = Some("yt-dlp".to_string());
-                    result.media.push(MediaItem {
-                        url: purl,
-                        quality: Some(format!("{}p", height)),
-                        file_type: Some(MediaType::Video),
-                        extension: Some(ext.to_string()),
-                        thumbnail: prog_data
-                            .get("thumbnail")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.to_string()),
-                        file_size: prog_data
-                            .get("filesize")
-                            .and_then(|v| v.as_u64())
-                            .map(format_filesize),
-                        size_bytes: prog_data.get("filesize").and_then(|v| v.as_u64()),
-                        frame_width: prog_data
-                            .get("width")
-                            .and_then(|v| v.as_u64())
-                            .map(|w| w.to_string()),
-                        frame_height: prog_data
-                            .get("height")
-                            .and_then(|v| v.as_u64())
-                            .map(|h| h.to_string()),
-                        note: Some("Progressive MP4 — video and audio in one file".to_string()),
-                    });
-                    return Ok(result);
-                }
+                        .map(format_filesize),
+                    size_bytes: prog_data.get("filesize").and_then(|v| v.as_u64()),
+                    frame_width: prog_data
+                        .get("width")
+                        .and_then(|v| v.as_u64())
+                        .map(|w| w.to_string()),
+                    frame_height: prog_data
+                        .get("height")
+                        .and_then(|v| v.as_u64())
+                        .map(|h| h.to_string()),
+                    note: Some("Progressive MP4 — video and audio in one file".to_string()),
+                });
+                return Ok(result);
             }
         }
     }
@@ -364,32 +368,32 @@ pub async fn fetch_youtube_mp4(url: &str, quality: &str) -> Result<DownloadResul
         }
     }
 
-    if result.media.is_empty() {
-        if let Some(url) = data.get("url").and_then(|v| v.as_str()) {
-            result.media.push(MediaItem {
-                url: url.to_string(),
-                quality: Some(format!("{}p", quality.trim_end_matches('p'))),
-                file_type: Some(MediaType::Video),
-                extension: Some(
-                    data.get("ext")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("mp4")
-                        .to_string(),
-                ),
-                thumbnail: data
-                    .get("thumbnail")
+    if result.media.is_empty()
+        && let Some(url) = data.get("url").and_then(|v| v.as_str())
+    {
+        result.media.push(MediaItem {
+            url: url.to_string(),
+            quality: Some(format!("{}p", quality.trim_end_matches('p'))),
+            file_type: Some(MediaType::Video),
+            extension: Some(
+                data.get("ext")
                     .and_then(|v| v.as_str())
-                    .map(|s| s.to_string()),
-                file_size: data
-                    .get("filesize")
-                    .and_then(|v| v.as_u64())
-                    .map(format_filesize),
-                size_bytes: data.get("filesize").and_then(|v| v.as_u64()),
-                frame_width: None,
-                frame_height: None,
-                note: None,
-            });
-        }
+                    .unwrap_or("mp4")
+                    .to_string(),
+            ),
+            thumbnail: data
+                .get("thumbnail")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            file_size: data
+                .get("filesize")
+                .and_then(|v| v.as_u64())
+                .map(format_filesize),
+            size_bytes: data.get("filesize").and_then(|v| v.as_u64()),
+            frame_width: None,
+            frame_height: None,
+            note: None,
+        });
     }
 
     Ok(result)
@@ -557,11 +561,12 @@ pub async fn fetch_youtube_merge_free(
                 video_url = Some(u.to_string());
                 video_ext = f.get("ext").and_then(|v| v.as_str()).unwrap_or("mp4");
             }
-        } else if vcodec == "none" && acodec != "none" {
-            if let Some(u) = f_url {
-                audio_url = Some(u.to_string());
-                audio_ext = f.get("ext").and_then(|v| v.as_str()).unwrap_or("webm");
-            }
+        } else if vcodec == "none"
+            && acodec != "none"
+            && let Some(u) = f_url
+        {
+            audio_url = Some(u.to_string());
+            audio_ext = f.get("ext").and_then(|v| v.as_str()).unwrap_or("webm");
         }
     }
 

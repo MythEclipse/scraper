@@ -12,7 +12,7 @@ use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
 use crate::config::CONFIG;
-use crate::core::redis_pool::get_redis_conn;
+use crate::core::redis_connection::get_redis_conn;
 
 /// Grace window for in-flight requests and tracked tasks after SIGTERM.
 ///
@@ -80,7 +80,7 @@ impl Application {
         let panic_guard = PanicTracker::install();
 
         // Initialize OpenTelemetry metrics
-        crate::observability::metrics::init_otel_metrics();
+        crate::observability::metrics::init_otel_metrics().map_err(anyhow::Error::msg)?;
 
         // Start the in-process per-endpoint counters from process boot, so the
         // public dashboard's uptime figure does not begin at the first request.
@@ -121,10 +121,10 @@ impl Application {
         // it, and refusing to boot here would take the API down for a
         // dependency nothing uses.
         let db = connect_database().await;
-        if let Some(db) = db.as_ref() {
-            if let Err(e) = crate::bootstrap::setup::init(db).await {
-                tracing::error!("Failed to init DB schema: {}", e);
-            }
+        if let Some(db) = db.as_ref()
+            && let Err(e) = crate::bootstrap::setup::init(db).await
+        {
+            tracing::error!("Failed to init DB schema: {}", e);
         }
 
         // Restore the dashboard counters Redis kept from earlier runs. This
@@ -207,7 +207,8 @@ mod tests {
     /// A request already being handled finishes before `serve` returns, and the
     /// listener stops accepting new ones.
     #[tokio::test]
-    async fn in_flight_request_completes_after_shutdown_signal() {
+    async fn in_flight_request_completes_after_shutdown_signal()
+    -> Result<(), Box<dyn std::error::Error>> {
         let router = Router::new().route(
             "/slow",
             get(|| async {
@@ -215,43 +216,35 @@ mod tests {
                 "done"
             }),
         );
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind ephemeral port");
-        let addr = listener.local_addr().expect("listener address");
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
 
         let manager = ShutdownManager::new();
         let serve = tokio::spawn(serve_until_shutdown(listener, router, manager.handle()));
 
-        let mut client = TcpStream::connect(addr).await.expect("connect");
+        let mut client = TcpStream::connect(addr).await?;
         client
             .write_all(b"GET /slow HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-            .await
-            .expect("send request");
+            .await?;
 
         // Let the handler start, then request shutdown while it sleeps.
         tokio::time::sleep(Duration::from_millis(100)).await;
         manager.request();
 
         let mut response = String::new();
-        client
-            .read_to_string(&mut response)
-            .await
-            .expect("read response");
+        client.read_to_string(&mut response).await?;
         assert!(
             response.contains("done"),
             "in-flight request was cut short: {response}"
         );
 
-        let served = tokio::time::timeout(Duration::from_secs(5), serve)
-            .await
-            .expect("serve returns after draining")
-            .expect("serve task joins");
+        let served = tokio::time::timeout(Duration::from_secs(5), serve).await??;
         assert!(served.is_ok(), "serve returned an error: {served:?}");
 
         assert!(
             TcpStream::connect(addr).await.is_err(),
             "listener still accepting after shutdown"
         );
+        Ok(())
     }
 }

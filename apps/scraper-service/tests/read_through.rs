@@ -24,17 +24,18 @@ impl FakeCache {
         }
     }
 
-    fn seed(&self, key: &str, raw: &str) {
+    fn seed(&self, key: &str, raw: &str) -> Result<(), String> {
         self.entries
             .lock()
-            .expect("cache mutex")
+            .map_err(|error| error.to_string())?
             .insert(key.to_string(), raw.to_string());
+        Ok(())
     }
 }
 
 impl CachePort for FakeCache {
     async fn get_cached(&self, key: &str) -> Option<String> {
-        self.entries.lock().expect("cache mutex").get(key).cloned()
+        self.entries.lock().ok()?.get(key).cloned()
     }
 
     async fn set_cached(&self, key: &str, value: String, _ttl_secs: u64) -> Result<(), String> {
@@ -43,29 +44,29 @@ impl CachePort for FakeCache {
         }
         self.entries
             .lock()
-            .expect("cache mutex")
+            .map_err(|error| error.to_string())?
             .insert(key.to_string(), value);
         Ok(())
     }
 }
 
 /// Counts how often the compute closure ran, so a hit is observable.
-async fn compute_counting(cache: &FakeCache, calls: &AtomicU32) -> u32 {
+async fn compute_counting(cache: &FakeCache, calls: &AtomicU32) -> Result<u32, String> {
     read_through(cache, "k", 60, || async {
         calls.fetch_add(1, Ordering::SeqCst);
         Ok(42)
     })
     .await
-    .expect("compute succeeds")
 }
 
 #[tokio::test]
-async fn miss_computes_then_hit_reuses_the_stored_value() {
+async fn miss_computes_then_hit_reuses_the_stored_value() -> Result<(), Box<dyn std::error::Error>>
+{
     let cache = FakeCache::new(false);
     let calls = AtomicU32::new(0);
 
-    assert_eq!(compute_counting(&cache, &calls).await, 42);
-    assert_eq!(compute_counting(&cache, &calls).await, 42);
+    assert_eq!(compute_counting(&cache, &calls).await?, 42);
+    assert_eq!(compute_counting(&cache, &calls).await?, 42);
 
     assert_eq!(calls.load(Ordering::SeqCst), 1, "second call must hit");
     assert_eq!(
@@ -73,30 +74,35 @@ async fn miss_computes_then_hit_reuses_the_stored_value() {
         Some("42"),
         "computed value is stored as JSON"
     );
+    Ok(())
 }
 
 #[tokio::test]
-async fn undecodable_entry_recomputes_instead_of_failing() {
+async fn undecodable_entry_recomputes_instead_of_failing() -> Result<(), Box<dyn std::error::Error>>
+{
     let cache = FakeCache::new(false);
-    cache.seed("k", "{not json");
+    cache.seed("k", "{not json")?;
     let calls = AtomicU32::new(0);
 
-    assert_eq!(compute_counting(&cache, &calls).await, 42);
+    assert_eq!(compute_counting(&cache, &calls).await?, 42);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+    Ok(())
 }
 
 #[tokio::test]
-async fn write_failure_still_returns_the_computed_value() {
+async fn write_failure_still_returns_the_computed_value() -> Result<(), Box<dyn std::error::Error>>
+{
     let cache = FakeCache::new(true);
     let calls = AtomicU32::new(0);
 
-    assert_eq!(compute_counting(&cache, &calls).await, 42);
-    assert_eq!(compute_counting(&cache, &calls).await, 42);
+    assert_eq!(compute_counting(&cache, &calls).await?, 42);
+    assert_eq!(compute_counting(&cache, &calls).await?, 42);
     assert_eq!(calls.load(Ordering::SeqCst), 2, "no write means no hit");
+    Ok(())
 }
 
 #[tokio::test]
-async fn compute_failure_propagates() {
+async fn compute_failure_propagates() -> Result<(), Box<dyn std::error::Error>> {
     let cache = FakeCache::new(false);
 
     let result = read_through::<u32, _, _, _>(&cache, "k", 60, || async {
@@ -105,4 +111,5 @@ async fn compute_failure_propagates() {
     .await;
 
     assert_eq!(result, Err("upstream down".to_string()));
+    Ok(())
 }

@@ -153,16 +153,14 @@ mod tests {
     use mytheclipse_queue::error::JobError;
 
     #[tokio::test]
-    async fn finished_jobs_release_their_backpressure_slot() {
+    async fn finished_jobs_release_their_backpressure_slot()
+    -> Result<(), Box<dyn std::error::Error>> {
         let queue = JobQueue::new(1);
         queue.start_workers(TOPIC_CACHE_REPAIR, |_job: Job| async move {
             Ok::<(), JobError>(())
         });
 
-        queue
-            .enqueue(TOPIC_CACHE_REPAIR, b"x".to_vec())
-            .await
-            .expect("first enqueue fits the cap");
+        queue.enqueue(TOPIC_CACHE_REPAIR, b"x".to_vec()).await?;
         assert_eq!(queue.inflight(TOPIC_CACHE_REPAIR), 1);
 
         for _ in 0..100 {
@@ -176,17 +174,15 @@ mod tests {
             0,
             "worker must return the slot once the job finishes"
         );
+        Ok(())
     }
 
     #[tokio::test]
-    async fn enqueue_is_rejected_past_the_inflight_cap() {
+    async fn enqueue_is_rejected_past_the_inflight_cap() -> Result<(), Box<dyn std::error::Error>> {
         // No workers started, so nothing ever releases a slot.
         let queue = JobQueue::new(1);
         for _ in 0..4 {
-            queue
-                .enqueue(TOPIC_CACHE_REPAIR, b"x".to_vec())
-                .await
-                .expect("within cap");
+            queue.enqueue(TOPIC_CACHE_REPAIR, b"x".to_vec()).await?;
         }
         assert!(
             queue
@@ -194,5 +190,6 @@ mod tests {
                 .await
                 .is_err()
         );
+        Ok(())
     }
 }

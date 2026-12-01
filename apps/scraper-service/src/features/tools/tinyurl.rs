@@ -10,7 +10,7 @@ use super::UrlParams;
 use crate::core::app_error::AppError;
 use crate::core::validation::validate;
 
-/// GET /tool/tinyurl?url=https://example.com
+/// `GET /tool/tinyurl?url=https://example.com`
 #[utoipa::path(
     get,
     path = "/tool/tinyurl",

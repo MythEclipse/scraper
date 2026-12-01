@@ -2,17 +2,12 @@
 //!
 //! Kept in one place so the platform modules stay about their own provider.
 
-use std::time::Duration;
-
 use reqwest::header::CONTENT_TYPE;
 use reqwest::header::HeaderMap;
 use reqwest::header::HeaderValue;
 use reqwest::header::USER_AGENT;
-use url::Url;
 
-use super::patterns::THUMB_PATH;
 use crate::core::error::ScrapingError;
-use crate::core::http_client::http_client;
 use crate::features::download::model::{DownloadResult, MediaItem, MediaType};
 
 pub(super) fn format_filesize(bytes: u64) -> String {
@@ -38,90 +33,6 @@ pub(super) fn api_headers() -> HeaderMap {
     );
     h.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     h
-}
-
-/// Detect whether a URL points to an image or video, based on content-type,
-/// magic bytes, or filename hints. Ports the logic from Shirokami's
-/// `instagram.js` `detectType` function.
-#[allow(dead_code)]
-pub(super) async fn detect_media_type(url: &str) -> MediaType {
-    // thumb paths are images
-    if THUMB_PATH.is_match(url) {
-        return MediaType::Image;
-    }
-
-    // Try HEAD request for content-type
-    let client = http_client();
-    let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
-    if let Ok(resp) = client
-        .client()
-        .head(url)
-        .header(USER_AGENT, ua)
-        .timeout(Duration::from_secs(8))
-        .send()
-        .await
-    {
-        if let Some(ct) = resp
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|h| h.to_str().ok())
-        {
-            let ct = ct.to_lowercase();
-            if ct.starts_with("video/") {
-                return MediaType::Video;
-            }
-            if ct.starts_with("image/") {
-                return MediaType::Image;
-            }
-        }
-    }
-
-    // Magic bytes range GET (first 1KB)
-    if let Ok(resp) = client
-        .client()
-        .get(url)
-        .header("range", "bytes=0-1023")
-        .header(USER_AGENT, ua)
-        .header("accept", "*/*")
-        .send()
-        .await
-    {
-        if let Ok(bytes) = resp.bytes().await {
-            if bytes.len() >= 12 {
-                // JPEG: FF D8 FF
-                if bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff {
-                    return MediaType::Image;
-                }
-                // PNG
-                if bytes[0..8] == [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] {
-                    return MediaType::Image;
-                }
-                // WEBP: RIFF....WEBP
-                if &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-                    return MediaType::Image;
-                }
-                // MP4: bytes 4..7 = 'ftyp'
-                if &bytes[4..8] == b"ftyp" {
-                    return MediaType::Video;
-                }
-            }
-        }
-    }
-
-    // filename hints
-    if let Ok(parsed) = Url::parse(url) {
-        let query = parsed.query().unwrap_or("");
-        for (k, v) in url::form_urlencoded::parse(query.as_bytes()) {
-            if (k == "filename" || k == "file") && v.ends_with(".mp4") {
-                return MediaType::Video;
-            }
-            if (k == "filename" || k == "file") && v.ends_with(".jpg") {
-                return MediaType::Image;
-            }
-        }
-    }
-
-    MediaType::Image
 }
 
 /// Locate the yt-dlp binary on the system.
@@ -439,30 +350,29 @@ pub(super) fn ytdlp_to_download_result(data: &serde_json::Value) -> Option<Downl
     }
 
     // Fall back to the merged top-level URL (bestvideo+bestaudio sets it).
-    if result.media.is_empty() {
-        if let Some(dl_url) = data.get("url").and_then(|v| v.as_str()) {
-            if dl_url.starts_with("http") {
-                result.media.push(MediaItem {
-                    url: dl_url.to_string(),
-                    quality: None,
-                    file_type: Some(MediaType::Video),
-                    extension: data
-                        .get("ext")
-                        .and_then(|v| v.as_str())
-                        .map(|s| s.to_string())
-                        .or_else(|| Some("mp4".to_string())),
-                    thumbnail: None,
-                    file_size: data
-                        .get("filesize")
-                        .and_then(|v| v.as_u64())
-                        .map(format_filesize),
-                    size_bytes: data.get("filesize").and_then(|v| v.as_u64()),
-                    frame_width: None,
-                    frame_height: None,
-                    note: None,
-                });
-            }
-        }
+    if result.media.is_empty()
+        && let Some(dl_url) = data.get("url").and_then(|v| v.as_str())
+        && dl_url.starts_with("http")
+    {
+        result.media.push(MediaItem {
+            url: dl_url.to_string(),
+            quality: None,
+            file_type: Some(MediaType::Video),
+            extension: data
+                .get("ext")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .or_else(|| Some("mp4".to_string())),
+            thumbnail: None,
+            file_size: data
+                .get("filesize")
+                .and_then(|v| v.as_u64())
+                .map(format_filesize),
+            size_bytes: data.get("filesize").and_then(|v| v.as_u64()),
+            frame_width: None,
+            frame_height: None,
+            note: None,
+        });
     }
 
     if result.media.is_empty() {

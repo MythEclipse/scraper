@@ -1,15 +1,13 @@
-# Workspace root — mirrors the Kana layout: one domain library crate plus the
+# Workspace root: one service library crate plus the
 # binary that assembles and runs it.
 #
-#   apps/scraper-service  lib  — domain / application / infrastructure / presentation
+#   apps/scraper-service  lib  — shared core and self-registering endpoint features
 #   apps/gateway          bin  — starts the server (`scraper`)
 #
 # Profiles live here because Cargo only reads them from the workspace root.
 [workspace]
 resolver = "3"
 members = ["apps/scraper-service", "apps/gateway"]
-# Standalone helper crate (its own edition, no shared deps) — not part of the build.
-exclude = ["tools/auto-lint"]
 
 [workspace.package]
 edition = "2024"
@@ -33,8 +31,8 @@ unused_braces = "deny"
 noop_method_call = "deny"
 
 [workspace.lints.clippy]
-unwrap_used = "warn"
-expect_used = "warn"
+unwrap_used = "deny"
+expect_used = "deny"
 panic = "deny"
 todo = "deny"
 unimplemented = "deny"

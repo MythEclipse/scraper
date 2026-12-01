@@ -16,10 +16,11 @@
 
 use reqwest::header::{HeaderMap, HeaderValue, REFERER, USER_AGENT};
 use reqwest::{Client, ClientBuilder, Response};
-use std::sync::Arc;
 use std::sync::LazyLock;
 use std::time::Duration;
 use tracing::debug;
+
+use crate::core::error::ScrapingError;
 
 /// Idle connections kept alive per upstream host. One site scrape fans out over
 /// several paths on the same host (index + detail + chapter list) and reuses
@@ -135,47 +136,37 @@ impl HttpClient {
     }
 }
 
-impl Default for HttpClient {
-    fn default() -> Self {
-        Self::new().expect("Valid HTTP client configuration")
-    }
-}
-
-static HTTP_CLIENT_INIT: LazyLock<Result<Arc<HttpClient>, String>> = LazyLock::new(|| {
-    HttpClient::new()
-        .map(Arc::new)
-        .map_err(|e| format!("Failed to initialize HTTP client: {}", e))
+static HTTP_CLIENT_INIT: LazyLock<Result<HttpClient, String>> = LazyLock::new(|| {
+    HttpClient::new().map_err(|e| format!("Failed to initialize HTTP client: {}", e))
 });
 
-static HTTP_CLIENT_FAST_INIT: LazyLock<Result<Arc<HttpClient>, String>> = LazyLock::new(|| {
+static HTTP_CLIENT_FAST_INIT: LazyLock<Result<HttpClient, String>> = LazyLock::new(|| {
     HttpClient::with_timeout(10)
-        .map(Arc::new)
         .map_err(|e| format!("Failed to initialize fast HTTP client: {}", e))
 });
 
-static HTTP_CLIENT_SLOW_INIT: LazyLock<Result<Arc<HttpClient>, String>> = LazyLock::new(|| {
+static HTTP_CLIENT_SLOW_INIT: LazyLock<Result<HttpClient, String>> = LazyLock::new(|| {
     HttpClient::with_timeout(60)
-        .map(Arc::new)
         .map_err(|e| format!("Failed to initialize slow HTTP client: {}", e))
 });
 
 /// Global HTTP client instance (30s timeout - general purpose).
-pub fn http_client() -> &'static HttpClient {
+pub fn http_client() -> Result<&'static HttpClient, ScrapingError> {
     HTTP_CLIENT_INIT
         .as_ref()
-        .expect("HTTP client initialization failed")
+        .map_err(|error| ScrapingError::Http(error.clone()))
 }
 
 /// Get the fast HTTP client (10s timeout).
-pub fn http_client_fast() -> &'static HttpClient {
+pub fn http_client_fast() -> Result<&'static HttpClient, ScrapingError> {
     HTTP_CLIENT_FAST_INIT
         .as_ref()
-        .expect("Fast HTTP client initialization failed")
+        .map_err(|error| ScrapingError::Http(error.clone()))
 }
 
 /// Get the slow HTTP client (60s timeout).
-pub fn http_client_slow() -> &'static HttpClient {
+pub fn http_client_slow() -> Result<&'static HttpClient, ScrapingError> {
     HTTP_CLIENT_SLOW_INIT
         .as_ref()
-        .expect("Slow HTTP client initialization failed")
+        .map_err(|error| ScrapingError::Http(error.clone()))
 }

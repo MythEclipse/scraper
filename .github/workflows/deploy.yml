@@ -27,16 +27,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Check formatting
-        run: cargo fmt -- --check
+        run: cargo fmt --all -- --check
 
-      # The lib/bins carry ~80 pre-existing clippy warnings (mostly
-      # unwrap/expect, which this crate's own lints only warn on). Turning them
-      # into errors here would block every deploy on work unrelated to the
-      # pipeline, so they are reported and not gated. `panic`, `todo`,
-      # `unimplemented` and the dead_code/unused deny-list from Cargo.toml
-      # [lints] ARE real errors already and still fail this step.
       - name: Clippy
-        run: cargo clippy --lib --bins --all-features
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+      - name: Documentation
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --workspace --all-features --no-deps --locked
 
       # Assert the suite actually ran: `cargo test` exits 0 when a target has
       # zero tests, so a green run proves nothing without the count assertion.

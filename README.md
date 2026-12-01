@@ -70,6 +70,27 @@ Each endpoint file registers itself through `endpoint_plugin!`, so a route and
 its OpenAPI metadata are one declaration in one file. There is no central route
 table and no central document list to forget to update.
 
+### Data layout and plugin execution
+
+Plugin discovery still uses `inventory`. On first use, `core::plugin::endpoints()`
+copies the descriptors into one sorted, immutable slice. Router construction,
+OpenAPI generation, and telemetry all consume that catalog. Registration and
+documentation callbacks run during assembly, outside endpoint request handling.
+
+Telemetry separates cold route metadata from mutable counters in two fixed,
+index-aligned arrays. A registered endpoint borrows its counter by method and
+route template; it does not allocate a key string, lock a map, or clone an `Arc`
+to record that request. Counter fields used together remain together. Unmatched
+requests, unsupported methods, and history from removed endpoints use a separate
+sparse map, preserving existing status reporting and Redis keys. An unused
+preallocated counter stays absent from telemetry snapshots until a request or
+hydration activates it.
+
+Shared HTTP clients are stored directly in process-wide `LazyLock` values.
+Platform detection borrows the URL's host and compares domain suffixes without
+building lowercase or formatted strings. These are allocation and ownership
+changes; no throughput or latency improvement is claimed without a benchmark.
+
 Request validation lives with the request struct: the struct derives
 `ZodSchema`, the feature's `mod.rs` calls `impl_validated_request!` beside it,
 and the handler calls `validate(params)`. No shared registry enumerates request
@@ -79,6 +100,43 @@ Two things are shared on purpose, both in `core/`: `pagination.rs` (the page
 envelope every paged listing returns) and `anime_card.rs` (the listing card
 shapes that both anime sources emit). A feature needing a different shape
 declares its own type rather than editing these.
+
+## Redis and dependency updates
+
+Redis uses the native `redis` crate's multiplexed `ConnectionManager`. Cache
+operations and dashboard persistence share it; there is no external connection
+pool. Initialization and command responses have three-second timeouts. Failed
+initialization remains retryable, and an initialized manager reconnects after
+I/O failures. Redis stays optional: cache misses and write failures do not make
+read-through requests fail, and the dashboard can use in-process counters.
+
+`mytheclipse-cache` supplies the in-memory L1 only. Its `l2-redis` feature is
+disabled so its older Redis dependency cannot constrain the service's driver.
+The local byte backend preserves cache keys, binary values, millisecond TTLs,
+and invalidation. Status persistence keeps its existing Redis hash format.
+
+Direct dependency requirements were checked against the latest stable releases
+on December 1, 2026. `Cargo.lock` and `bun.lock` record the resolved versions;
+transitive dependencies follow their upstream compatibility constraints.
+Prereleases are not selected automatically.
+
+Axum 0.8.9, the current stable release used here, requires exactly
+`matchit = 0.8.4`. The registry's latest stable `matchit` is 0.9.2; Cargo also
+reports the newer 0.8.6 patch, which the exact upstream pin excludes. Transitive
+dependencies retain their upstream version requirements.
+
+Clippy checks the whole workspace, all targets, and all features with
+`-D warnings` in CI and the pre-commit hook. Parser literals compile once through
+a fallible cache; tests validate every registered regex and CSS selector.
+
+Live Redis tests are separate from the default suite. Point both variables at
+the same isolated test server, then run:
+
+```bash
+DATABASE_URL=postgres://test:test@127.0.0.1/test JWT_SECRET=redis-test-only \
+  REDIS_URL=redis://127.0.0.1:6379 SCRAPER_TEST_REDIS_URL=redis://127.0.0.1:6379 \
+  cargo test -p scraper-service --test redis_backend -- --ignored --test-threads=1
+```
 
 ## Releases and container images
 

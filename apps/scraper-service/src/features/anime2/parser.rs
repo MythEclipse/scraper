@@ -10,45 +10,29 @@ use crate::features::anime2::model_alqanime::{
     AlqDetailData, AlqDownloadItem, AlqEpisode, AlqLink, AlqRecommendation,
 };
 
+use crate::core::scraping::pattern::CachedPattern;
 /// Parser-specific types for Alqanime detail data
 use regex::Regex;
 use scraper::Selector;
-use std::sync::LazyLock;
 
-static ITEM_SELECTOR: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("article.bs").expect("literal CSS selector"));
-static TITLE_SELECTOR: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse(".tt h2").expect("literal CSS selector"));
-static IMG_SELECTOR: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("img").expect("literal CSS selector"));
-static SCORE_SELECTOR: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse(".numscore").expect("literal CSS selector"));
-static STATUS_SELECTOR: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse(".status").expect("literal CSS selector"));
-static TYPE_SELECTOR: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse(".type").expect("literal CSS selector"));
-static LINK_SELECTOR: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("a").expect("literal CSS selector"));
-static PAGINATION_SELECTOR: LazyLock<Selector> = LazyLock::new(|| {
-    Selector::parse(".pagination .page-numbers:not(.next)").expect("literal CSS selector")
-});
-static NEXT_SELECTOR: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse(".pagination .next").expect("literal CSS selector"));
-static SLUG_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"/([^/]+)/?$").expect("literal regex"));
-static GENRE_SLUG_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"genre-(.+)$").expect("literal regex"));
-static EPISODE_LIST_SELECTOR: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse(".eplister ul li").expect("literal CSS selector"));
-static EP_NUM_SELECTOR: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse(".epl-num").expect("literal CSS selector"));
-static EP_TITLE_SELECTOR: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse(".epl-title").expect("literal CSS selector"));
-static EP_DATE_SELECTOR: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse(".epl-date").expect("literal CSS selector"));
-static EP_DOWNLOAD_SELECTOR: LazyLock<Selector> = LazyLock::new(|| {
-    Selector::parse(r#"a[rel="nofollow"][aria-label="Download"]"#).expect("literal CSS selector")
-});
+static ITEM_SELECTOR: CachedPattern<Selector> = CachedPattern::new("article.bs");
+static TITLE_SELECTOR: CachedPattern<Selector> = CachedPattern::new(".tt h2");
+static IMG_SELECTOR: CachedPattern<Selector> = CachedPattern::new("img");
+static SCORE_SELECTOR: CachedPattern<Selector> = CachedPattern::new(".numscore");
+static STATUS_SELECTOR: CachedPattern<Selector> = CachedPattern::new(".status");
+static TYPE_SELECTOR: CachedPattern<Selector> = CachedPattern::new(".type");
+static LINK_SELECTOR: CachedPattern<Selector> = CachedPattern::new("a");
+static PAGINATION_SELECTOR: CachedPattern<Selector> =
+    CachedPattern::new(".pagination .page-numbers:not(.next)");
+static NEXT_SELECTOR: CachedPattern<Selector> = CachedPattern::new(".pagination .next");
+static SLUG_REGEX: CachedPattern<Regex> = CachedPattern::new(r"/([^/]+)/?$");
+static GENRE_SLUG_REGEX: CachedPattern<Regex> = CachedPattern::new(r"genre-(.+)$");
+static EPISODE_LIST_SELECTOR: CachedPattern<Selector> = CachedPattern::new(".eplister ul li");
+static EP_NUM_SELECTOR: CachedPattern<Selector> = CachedPattern::new(".epl-num");
+static EP_TITLE_SELECTOR: CachedPattern<Selector> = CachedPattern::new(".epl-title");
+static EP_DATE_SELECTOR: CachedPattern<Selector> = CachedPattern::new(".epl-date");
+static EP_DOWNLOAD_SELECTOR: CachedPattern<Selector> =
+    CachedPattern::new(r#"a[rel="nofollow"][aria-label="Download"]"#);
 pub fn parse_ongoing_anime(html: &str) -> Result<Vec<OngoingAnimeItem>, ScrapingError> {
     let items = parse_ongoing_anime_with_score(html)?;
     Ok(items
@@ -67,31 +51,32 @@ pub fn parse_complete_anime(html: &str) -> Result<Vec<CompleteAnimeItem>, Scrapi
     let document = parse_html(html);
     let mut complete_anime = Vec::new();
 
-    for element in document.select(&ITEM_SELECTOR) {
+    for element in document.select(ITEM_SELECTOR.get()?) {
         let title = element
-            .select(&TITLE_SELECTOR)
+            .select(TITLE_SELECTOR.get()?)
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string())
             .unwrap_or_default();
         let poster = element
-            .select(&IMG_SELECTOR)
+            .select(IMG_SELECTOR.get()?)
             .next()
             .and_then(|e| e.value().attr("src").or(e.value().attr("data-src")))
             .unwrap_or("")
             .to_string();
         let anime_url = element
-            .select(&LINK_SELECTOR)
+            .select(LINK_SELECTOR.get()?)
             .next()
             .and_then(|e| e.value().attr("href"))
             .unwrap_or("")
             .to_string();
         let slug = SLUG_REGEX
+            .get()?
             .captures(&anime_url)
             .and_then(|cap| cap.get(1))
             .map(|m| m.as_str())
             .unwrap_or("")
             .to_string();
-        let episode_count = text_from_or(&element, &STATUS_SELECTOR, "N/A");
+        let episode_count = text_from_or(&element, STATUS_SELECTOR.get()?, "N/A");
 
         if !title.is_empty() {
             complete_anime.push(CompleteAnimeItem {
@@ -119,6 +104,7 @@ pub fn parse_genres(html: &str) -> Result<Vec<Genre>, ScrapingError> {
         let for_attr = attr(&element, "for").unwrap_or_default();
 
         let slug = GENRE_SLUG_REGEX
+            .get()?
             .captures(&for_attr)
             .and_then(|cap| cap.get(1))
             .map(|m| m.as_str())
@@ -144,46 +130,47 @@ pub fn parse_filter_page(
     let document = parse_html(html);
     let mut anime_list = Vec::new();
 
-    for element in document.select(&ITEM_SELECTOR) {
+    for element in document.select(ITEM_SELECTOR.get()?) {
         let title = element
-            .select(&TITLE_SELECTOR)
+            .select(TITLE_SELECTOR.get()?)
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string())
             .unwrap_or_default();
 
         let poster = element
-            .select(&IMG_SELECTOR)
+            .select(IMG_SELECTOR.get()?)
             .next()
             .and_then(|e| e.value().attr("src").or(e.value().attr("data-src")))
             .unwrap_or("")
             .to_string();
 
         let score = element
-            .select(&SCORE_SELECTOR)
+            .select(SCORE_SELECTOR.get()?)
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string())
             .unwrap_or("N/A".to_string());
 
         let status = element
-            .select(&STATUS_SELECTOR)
+            .select(STATUS_SELECTOR.get()?)
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string())
             .unwrap_or("Unknown".to_string());
 
         let anime_type = element
-            .select(&TYPE_SELECTOR)
+            .select(TYPE_SELECTOR.get()?)
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string())
             .unwrap_or("Unknown".to_string());
 
         let anime_url = element
-            .select(&LINK_SELECTOR)
+            .select(LINK_SELECTOR.get()?)
             .next()
             .and_then(|e| e.value().attr("href"))
             .unwrap_or("")
             .to_string();
 
         let slug = SLUG_REGEX
+            .get()?
             .captures(&anime_url)
             .and_then(|cap| cap.get(1))
             .map(|m| m.as_str())
@@ -204,7 +191,7 @@ pub fn parse_filter_page(
     }
 
     let last_visible_page = document
-        .select(&PAGINATION_SELECTOR)
+        .select(PAGINATION_SELECTOR.get()?)
         .next_back()
         .map(|e| {
             e.text()
@@ -215,7 +202,7 @@ pub fn parse_filter_page(
         })
         .unwrap_or(1);
 
-    let has_next_page = document.select(&NEXT_SELECTOR).next().is_some();
+    let has_next_page = document.select(NEXT_SELECTOR.get()?).next().is_some();
     let pagination = Pagination {
         current_page,
         last_visible_page,
@@ -240,40 +227,41 @@ pub fn parse_genre_anime(html: &str) -> Result<Vec<GenreAnimeItem>, ScrapingErro
     let document = parse_html(html);
     let mut anime_list = Vec::new();
 
-    for element in document.select(&ITEM_SELECTOR) {
+    for element in document.select(ITEM_SELECTOR.get()?) {
         let title = element
-            .select(&TITLE_SELECTOR)
+            .select(TITLE_SELECTOR.get()?)
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string())
             .unwrap_or_default();
 
         let poster = element
-            .select(&IMG_SELECTOR)
+            .select(IMG_SELECTOR.get()?)
             .next()
             .and_then(|e| e.value().attr("src").or(e.value().attr("data-src")))
             .unwrap_or("")
             .to_string();
 
         let score = element
-            .select(&SCORE_SELECTOR)
+            .select(SCORE_SELECTOR.get()?)
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string())
             .unwrap_or("N/A".to_string());
 
         let status = element
-            .select(&STATUS_SELECTOR)
+            .select(STATUS_SELECTOR.get()?)
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string())
             .unwrap_or("Unknown".to_string());
 
         let anime_url = element
-            .select(&LINK_SELECTOR)
+            .select(LINK_SELECTOR.get()?)
             .next()
             .and_then(|e| e.value().attr("href"))
             .unwrap_or("")
             .to_string();
 
         let slug = SLUG_REGEX
+            .get()?
             .captures(&anime_url)
             .and_then(|cap| cap.get(1))
             .map(|m| m.as_str())
@@ -300,28 +288,29 @@ pub fn parse_search_anime(html: &str) -> Result<Vec<SearchAnimeItem>, ScrapingEr
     let document = parse_html(html);
     let mut anime_list = Vec::new();
 
-    for element in document.select(&ITEM_SELECTOR) {
+    for element in document.select(ITEM_SELECTOR.get()?) {
         let title = element
-            .select(&TITLE_SELECTOR)
+            .select(TITLE_SELECTOR.get()?)
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string())
             .unwrap_or_default();
 
         let poster = element
-            .select(&IMG_SELECTOR)
+            .select(IMG_SELECTOR.get()?)
             .next()
             .and_then(|e| e.value().attr("src").or(e.value().attr("data-src")))
             .unwrap_or("")
             .to_string();
 
         let anime_url = element
-            .select(&LINK_SELECTOR)
+            .select(LINK_SELECTOR.get()?)
             .next()
             .and_then(|e| e.value().attr("href"))
             .unwrap_or("")
             .to_string();
 
         let slug = SLUG_REGEX
+            .get()?
             .captures(&anime_url)
             .and_then(|cap| cap.get(1))
             .map(|m| m.as_str())
@@ -352,34 +341,35 @@ pub fn parse_latest_anime(html: &str) -> Result<Vec<LatestAnimeItem>, ScrapingEr
     let document = parse_html(html);
     let mut anime_list = Vec::new();
 
-    for element in document.select(&ITEM_SELECTOR) {
+    for element in document.select(ITEM_SELECTOR.get()?) {
         let title = element
-            .select(&TITLE_SELECTOR)
+            .select(TITLE_SELECTOR.get()?)
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string())
             .unwrap_or_default();
 
         let poster = element
-            .select(&IMG_SELECTOR)
+            .select(IMG_SELECTOR.get()?)
             .next()
             .and_then(|e| e.value().attr("src").or(e.value().attr("data-src")))
             .unwrap_or("")
             .to_string();
 
         let score = element
-            .select(&SCORE_SELECTOR)
+            .select(SCORE_SELECTOR.get()?)
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string())
             .unwrap_or("N/A".to_string());
 
         let anime_url = element
-            .select(&LINK_SELECTOR)
+            .select(LINK_SELECTOR.get()?)
             .next()
             .and_then(|e| e.value().attr("href"))
             .unwrap_or("")
             .to_string();
 
         let slug = SLUG_REGEX
+            .get()?
             .captures(&anime_url)
             .and_then(|cap| cap.get(1))
             .map(|m| m.as_str())
@@ -407,34 +397,35 @@ pub fn parse_ongoing_anime_with_score(
     let document = parse_html(html);
     let mut anime_list = Vec::new();
 
-    for element in document.select(&ITEM_SELECTOR) {
+    for element in document.select(ITEM_SELECTOR.get()?) {
         let title = element
-            .select(&TITLE_SELECTOR)
+            .select(TITLE_SELECTOR.get()?)
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string())
             .unwrap_or_default();
 
         let poster = element
-            .select(&IMG_SELECTOR)
+            .select(IMG_SELECTOR.get()?)
             .next()
             .and_then(|e| e.value().attr("src").or(e.value().attr("data-src")))
             .unwrap_or("")
             .to_string();
 
         let score = element
-            .select(&SCORE_SELECTOR)
+            .select(SCORE_SELECTOR.get()?)
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string())
             .unwrap_or("N/A".to_string());
 
         let anime_url = element
-            .select(&LINK_SELECTOR)
+            .select(LINK_SELECTOR.get()?)
             .next()
             .and_then(|e| e.value().attr("href"))
             .unwrap_or("")
             .to_string();
 
         let slug = SLUG_REGEX
+            .get()?
             .captures(&anime_url)
             .and_then(|cap| cap.get(1))
             .map(|m| m.as_str())
@@ -460,7 +451,7 @@ pub fn parse_pagination(
     current_page: u32,
 ) -> Result<Pagination, ScrapingError> {
     let last_visible_page = document
-        .select(&PAGINATION_SELECTOR)
+        .select(PAGINATION_SELECTOR.get()?)
         .next_back()
         .map(|e| {
             e.text()
@@ -471,7 +462,7 @@ pub fn parse_pagination(
         })
         .unwrap_or(1);
 
-    let has_next_page = document.select(&NEXT_SELECTOR).next().is_some();
+    let has_next_page = document.select(NEXT_SELECTOR.get()?).next().is_some();
     let pagination = Pagination {
         current_page,
         last_visible_page,
@@ -497,7 +488,7 @@ pub fn parse_pagination_with_string(
     current_page: u32,
 ) -> Result<PaginationWithStringPages, ScrapingError> {
     let last_visible_page = document
-        .select(&PAGINATION_SELECTOR)
+        .select(PAGINATION_SELECTOR.get()?)
         .next_back()
         .map(|e| {
             e.text()
@@ -508,7 +499,7 @@ pub fn parse_pagination_with_string(
         })
         .unwrap_or(1);
 
-    let has_next_page = document.select(&NEXT_SELECTOR).next().is_some();
+    let has_next_page = document.select(NEXT_SELECTOR.get()?).next().is_some();
     let pagination = PaginationWithStringPages {
         current_page,
         last_visible_page,
@@ -534,12 +525,12 @@ pub fn parse_episode_list(html: &str) -> Result<Vec<AlqEpisode>, ScrapingError> 
     let document = parse_html(html);
     let mut episodes = Vec::new();
 
-    for element in document.select(&EPISODE_LIST_SELECTOR) {
-        let episode = text_from_or(&element, &EP_NUM_SELECTOR, "");
-        let title = text_from_or(&element, &EP_TITLE_SELECTOR, "");
-        let date = text_from_or(&element, &EP_DATE_SELECTOR, "");
+    for element in document.select(EPISODE_LIST_SELECTOR.get()?) {
+        let episode = text_from_or(&element, EP_NUM_SELECTOR.get()?, "");
+        let title = text_from_or(&element, EP_TITLE_SELECTOR.get()?, "");
+        let date = text_from_or(&element, EP_DATE_SELECTOR.get()?, "");
         let url = element
-            .select(&LINK_SELECTOR)
+            .select(LINK_SELECTOR.get()?)
             .next()
             .and_then(|e| e.value().attr("href"))
             .unwrap_or("")
@@ -563,7 +554,7 @@ pub fn parse_episode_list(html: &str) -> Result<Vec<AlqEpisode>, ScrapingError> 
 pub fn parse_episode_download(html: &str) -> Result<Option<String>, ScrapingError> {
     let document = parse_html(html);
     let download_url = document
-        .select(&EP_DOWNLOAD_SELECTOR)
+        .select(EP_DOWNLOAD_SELECTOR.get()?)
         .next()
         .and_then(|e| e.value().attr("href"))
         .map(|s| s.to_string());
@@ -833,4 +824,26 @@ pub fn parse_complete_page(
     let anime_list = parse_complete_anime(html)?;
     let pagination = parse_pagination(&document, current_page)?;
     Ok((anime_list, pagination))
+}
+
+#[cfg(test)]
+#[test]
+fn literal_patterns_compile() -> Result<(), ScrapingError> {
+    ITEM_SELECTOR.get()?;
+    TITLE_SELECTOR.get()?;
+    IMG_SELECTOR.get()?;
+    SCORE_SELECTOR.get()?;
+    STATUS_SELECTOR.get()?;
+    TYPE_SELECTOR.get()?;
+    LINK_SELECTOR.get()?;
+    PAGINATION_SELECTOR.get()?;
+    NEXT_SELECTOR.get()?;
+    SLUG_REGEX.get()?;
+    GENRE_SLUG_REGEX.get()?;
+    EPISODE_LIST_SELECTOR.get()?;
+    EP_NUM_SELECTOR.get()?;
+    EP_TITLE_SELECTOR.get()?;
+    EP_DATE_SELECTOR.get()?;
+    EP_DOWNLOAD_SELECTOR.get()?;
+    Ok(())
 }

@@ -11,7 +11,7 @@ use crate::core::cache_ttl::CACHE_TTL_VERY_SHORT;
 use crate::core::error::ScrapingError;
 use crate::core::http::is_internet_baik_block_page;
 use crate::core::http_client::http_client;
-use crate::core::mytheclipse_cache as mytheclipse;
+use crate::core::redis_backend;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FetchResult {
@@ -67,7 +67,7 @@ fn get_fetch_cache_key(slug: &str) -> String {
 
 async fn get_cached_fetch(slug: &str) -> Result<Option<FetchResult>, ScrapingError> {
     let key = get_fetch_cache_key(slug);
-    let bytes = mytheclipse::get(&key)
+    let bytes = redis_backend::get(&key)
         .await
         .map_err(|e| ScrapingError::Http(format!("Cache get failed for {}: {}", slug, e)))?;
 
@@ -90,7 +90,7 @@ async fn set_cached_fetch(slug: &str, value: &FetchResult) -> Result<(), Scrapin
         .map_err(|e| ScrapingError::Http(format!("cache encode failed: {e}")))?;
 
     // Use standardized TTL
-    mytheclipse::set(
+    redis_backend::set(
         &key,
         json,
         Some(std::time::Duration::from_secs(CACHE_TTL_VERY_SHORT)),
@@ -213,7 +213,7 @@ async fn perform_fetch(slug: &str) -> Result<FetchResult, ScrapingError> {
 
     // Use shared global HTTP client. Its default headers already carry the
     // browser-like User-Agent/Referer, so no per-request HeaderMap is built.
-    let client = http_client().client();
+    let client = http_client()?.client();
 
     match client
         .get(slug)
@@ -364,7 +364,7 @@ async fn fetch_via_relay(slug: &str, relay: &str) -> Result<FetchResult, Scrapin
         slug, relay
     );
 
-    let res = http_client()
+    let res = http_client()?
         .client()
         .get(relay)
         .header("x-relay-target", slug)

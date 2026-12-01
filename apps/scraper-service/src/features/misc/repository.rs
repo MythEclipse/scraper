@@ -4,17 +4,15 @@
 //! HTML scraping via reqwest + scraper crate.
 
 use crate::core::http_client::http_client;
+use crate::core::scraping::pattern::CachedPattern;
 use regex::Regex;
 use reqwest::header::USER_AGENT;
 use scraper::{Html, Selector};
 use serde_json::{Value, json};
-use std::sync::LazyLock;
 
 /// The "1 USD = 15,885.00 IDR" rate line on wise.com. Compiled once: this ran
 /// on every currency-converter request.
-static WISE_RATE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"1 [A-Z]{3} = ([0-9,.]+) [A-Z]{3}").expect("literal wise.com rate regex")
-});
+static WISE_RATE: CachedPattern<Regex> = CachedPattern::new(r"1 [A-Z]{3} = ([0-9,.]+) [A-Z]{3}");
 
 /// Currency converter: scrape wise.com exchange rate page.
 /// `amount`: amount to convert, `from`/`to`: currency codes (e.g. USD→IDR).
@@ -26,7 +24,7 @@ pub async fn fetch_currency_converter(amount: f64, from: &str, to: &str) -> Resu
         from_lower, to_lower, amount
     );
 
-    let resp = http_client()
+    let resp = http_client().map_err(|error| error.to_string())?
         .client()
         .get(&url)
         .header(
@@ -47,7 +45,7 @@ pub async fn fetch_currency_converter(amount: f64, from: &str, to: &str) -> Resu
         .map_err(|e| format!("Failed to read body: {}", e))?;
 
     // Try regex first: "1 USD = 15,885.00 IDR"
-    let re = &*WISE_RATE;
+    let re = WISE_RATE.get().map_err(|error| error.to_string())?;
 
     if let Some(caps) = re.captures(&body) {
         let rate_str = caps.get(1).map(|m| m.as_str()).unwrap_or("0");
@@ -67,7 +65,8 @@ pub async fn fetch_currency_converter(amount: f64, from: &str, to: &str) -> Resu
 
     // Fallback: scrape the page for any rate info
     let document = Html::parse_document(&body);
-    let selector = Selector::parse("body").unwrap();
+    let selector =
+        Selector::parse("body").map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
     let text = document
         .select(&selector)
         .flat_map(|e| e.text())
@@ -100,7 +99,7 @@ pub async fn fetch_currency_converter(amount: f64, from: &str, to: &str) -> Resu
 pub async fn fetch_harga_emas() -> Result<Value, String> {
     let url = "https://harga-emas.org/";
 
-    let resp = http_client()
+    let resp = http_client().map_err(|error| error.to_string())?
         .client()
         .get(url)
         .header(
@@ -130,9 +129,12 @@ pub async fn fetch_harga_emas() -> Result<Value, String> {
     });
 
     // Look for tables containing "Antam" + "Pegadaian"
-    let table_sel = Selector::parse("table").unwrap();
-    let tr_sel = Selector::parse("tbody tr").unwrap();
-    let td_sel = Selector::parse("td").unwrap();
+    let table_sel =
+        Selector::parse("table").map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
+    let tr_sel =
+        Selector::parse("tbody tr").map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
+    let td_sel =
+        Selector::parse("td").map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
 
     let mut detail: Vec<Value> = Vec::new();
 
@@ -193,7 +195,7 @@ pub async fn fetch_harga_emas() -> Result<Value, String> {
 pub async fn fetch_kurs_bca() -> Result<Value, String> {
     let url = "https://www.bca.co.id/id/informasi/kurs";
 
-    let resp = http_client()
+    let resp = http_client().map_err(|error| error.to_string())?
         .client()
         .get(url)
         .header(
@@ -216,9 +218,12 @@ pub async fn fetch_kurs_bca() -> Result<Value, String> {
 
     let document = Html::parse_document(&body);
 
-    let table_sel = Selector::parse("table").unwrap();
-    let tr_sel = Selector::parse("tbody tr").unwrap();
-    let td_sel = Selector::parse("td").unwrap();
+    let table_sel =
+        Selector::parse("table").map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
+    let tr_sel =
+        Selector::parse("tbody tr").map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
+    let td_sel =
+        Selector::parse("td").map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
 
     let mut kurs_data: Vec<Value> = Vec::new();
 
@@ -355,4 +360,11 @@ pub async fn fetch_server_info() -> Result<Value, String> {
 fn format_gb(bytes: u64) -> String {
     let gb = bytes as f64 / 1_073_741_824.0;
     format!("{:.2} GB", gb)
+}
+
+#[cfg(test)]
+#[test]
+fn literal_patterns_compile() -> Result<(), crate::core::error::ScrapingError> {
+    WISE_RATE.get()?;
+    Ok(())
 }

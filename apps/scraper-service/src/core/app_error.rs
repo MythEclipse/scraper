@@ -56,12 +56,6 @@ impl From<anyhow::Error> for AppError {
     }
 }
 
-impl From<deadpool_redis::PoolError> for AppError {
-    fn from(err: deadpool_redis::PoolError) -> Self {
-        AppError::Internal(err.to_string())
-    }
-}
-
 impl From<tokio::task::JoinError> for AppError {
     fn from(err: tokio::task::JoinError) -> Self {
         AppError::Internal(err.to_string())

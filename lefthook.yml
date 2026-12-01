@@ -19,15 +19,9 @@ pre-commit:
       stage_fixed: true
 
     clippy:
-      # Mirrors CI exactly, including its deliberate lack of `-D warnings`.
-      # The lib carries ~80 pre-existing clippy warnings (mostly unwrap/expect,
-      # which this crate's own lints only warn on). Promoting them to errors here
-      # would block every commit on work unrelated to the change — the same
-      # reason the deploy workflow reports them without gating. The deny-level
-      # lints from Cargo.toml `[workspace.lints]` (panic, todo, unimplemented,
-      # dead_code, unused_*) are still real errors and do fail.
+      # Check the same workspace, features, and warning policy as CI.
       glob: "*.rs"
-      run: cargo clippy --lib --bins --all-features
+      run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
 pre-push:
   commands:

@@ -5,7 +5,6 @@
 //! they share; this file is the public façade and the all-in-one dispatcher.
 
 use crate::core::error::ScrapingError;
-use crate::core::http_client::http_client;
 use crate::features::download::model::DownloadResult;
 use crate::features::download::platform::Platform;
 
@@ -17,12 +16,6 @@ pub struct DownloaderRepository;
 impl DownloaderRepository {
     pub fn new() -> Self {
         Self
-    }
-
-    /// Shared client getter — uses the global 30s-timeout client.
-    #[allow(dead_code)]
-    fn client(&self) -> &'static crate::core::http_client::HttpClient {
-        http_client()
     }
 
     /// All-in-one: auto-detect platform from URL and delegate to specialized

@@ -22,7 +22,7 @@ fn extract_tiktok_id(url: &str) -> Option<String> {
     }
     // Handle short URLs like vm.tiktok.com/ZM8s5qJ6t — resolve redirect first
     if url.contains("vm.tiktok.com") || url.contains("vt.tiktok.com") {
-        let re = &*TIKTOK_SHORT_PATH;
+        let re = TIKTOK_SHORT_PATH.get().ok()?;
         let short_code = re
             .captures(url)
             .and_then(|c| c.get(1))?
@@ -31,7 +31,7 @@ fn extract_tiktok_id(url: &str) -> Option<String> {
         return Some(short_code);
     }
     // TikTok URLs contain an 18-20 digit video ID in the path
-    let re = &*TIKTOK_VIDEO_ID;
+    let re = TIKTOK_VIDEO_ID.get().ok()?;
     let caps = re.captures(url)?;
     Some(caps.get(1)?.as_str().to_string())
 }
@@ -42,11 +42,11 @@ async fn resolve_tiktok_url(url: &str) -> Result<String, ScrapingError> {
         return Ok(url.to_string());
     }
     // If it already has /video/<id>, return as-is
-    if TIKTOK_HAS_VIDEO_PATH.is_match(url) {
+    if TIKTOK_HAS_VIDEO_PATH.get()?.is_match(url) {
         return Ok(url.to_string());
     }
     // Short URL: follow redirects to get the canonical URL
-    let client = http_client();
+    let client = http_client()?;
     let resp = client
         .client()
         .get(url)
@@ -67,13 +67,14 @@ async fn fetch_tiktok_embed(url: &str) -> Result<DownloadResult, ScrapingError> 
     // Resolve short URLs (vm/vt.tiktok.com) to the long form to get a video ID
     let resolved_url = resolve_tiktok_url(url).await?;
 
-    let video_id = &TIKTOK_GENERIC_VIDEO_ID
+    let video_id = TIKTOK_GENERIC_VIDEO_ID
+        .get()?
         .captures(&resolved_url)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().to_string())
         .ok_or_else(|| ScrapingError::Http("Invalid TikTok URL, no video ID".to_string()))?;
 
-    let client = http_client();
+    let client = http_client()?;
     let html = client
         .client()
         .get(format!("https://www.tiktok.com/embed/v2/{}", video_id))
@@ -91,21 +92,21 @@ async fn fetch_tiktok_embed(url: &str) -> Result<DownloadResult, ScrapingError> 
     let mp4_url = {
         let mut found: Option<String> = None;
         for pat in [
-            &*TIKTOK_EMBED_VIDEO_TESTID_FIRST,
-            &*TIKTOK_EMBED_VIDEO_SRC_FIRST,
-            &*TIKTOK_EMBED_VIDEO_ANY,
+            TIKTOK_EMBED_VIDEO_TESTID_FIRST.get()?,
+            TIKTOK_EMBED_VIDEO_SRC_FIRST.get()?,
+            TIKTOK_EMBED_VIDEO_ANY.get()?,
         ] {
-            if let Some(m) = pat.captures(&html) {
-                if let Some(url) = m.get(1) {
-                    // prefer a *.mp4 URL over thumbnails/images
-                    let cand = url.as_str().replace("&amp;", "&");
-                    if cand.contains("tiktokcdn") || cand.ends_with(".mp4") {
-                        found = Some(cand);
-                        break;
-                    }
-                    if found.is_none() {
-                        found = Some(cand);
-                    }
+            if let Some(m) = pat.captures(&html)
+                && let Some(url) = m.get(1)
+            {
+                // prefer a *.mp4 URL over thumbnails/images
+                let cand = url.as_str().replace("&amp;", "&");
+                if cand.contains("tiktokcdn") || cand.ends_with(".mp4") {
+                    found = Some(cand);
+                    break;
+                }
+                if found.is_none() {
+                    found = Some(cand);
                 }
             }
             if found.is_some() {
@@ -122,7 +123,7 @@ async fn fetch_tiktok_embed(url: &str) -> Result<DownloadResult, ScrapingError> 
     let (title, author) = {
         let mut title = None;
         let mut author = None;
-        if let Some(m) = TIKTOK_TITLE.captures(&html) {
+        if let Some(m) = TIKTOK_TITLE.get()?.captures(&html) {
             let raw = m
                 .get(1)
                 .map(|s| s.as_str().trim().to_string())
@@ -131,7 +132,7 @@ async fn fetch_tiktok_embed(url: &str) -> Result<DownloadResult, ScrapingError> 
                 title = Some(raw);
             }
         }
-        if let Some(m) = TIKTOK_AUTHOR.captures(&html) {
+        if let Some(m) = TIKTOK_AUTHOR.get()?.captures(&html) {
             author = m.get(1).map(|s| s.as_str().to_string());
         }
         (title, author)
@@ -163,14 +164,14 @@ pub async fn fetch_tiktok(url: &str) -> Result<DownloadResult, ScrapingError> {
     }
 
     // Primary: scrape the embed page for the direct MP4 (works server-side)
-    if let Ok(embed_result) = fetch_tiktok_embed(url).await {
-        if !embed_result.media.is_empty() {
-            return Ok(embed_result);
-        }
+    if let Ok(embed_result) = fetch_tiktok_embed(url).await
+        && !embed_result.media.is_empty()
+    {
+        return Ok(embed_result);
     }
 
     // Try tikwm API first; fall back to yt-dlp if blocked
-    let resp = http_client()
+    let resp = http_client()?
         .client()
         .get("https://www.tikwm.com/api/")
         .query(&[("url", url), ("hd", "1")])
@@ -387,7 +388,7 @@ pub async fn fetch_tiktok(url: &str) -> Result<DownloadResult, ScrapingError> {
 
 /// TikTok v2 — uses douyin.wtf API
 pub async fn fetch_tiktok_v2(url: &str) -> Result<DownloadResult, ScrapingError> {
-    let resp = http_client()
+    let resp = http_client()?
         .client()
         .get("https://douyin.wtf/api/hybrid/video_data")
         .query(&[("url", url), ("minimal", "true")])

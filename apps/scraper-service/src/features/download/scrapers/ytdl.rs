@@ -225,32 +225,32 @@ pub async fn fetch_dailymotion(url: &str) -> Result<DownloadResult, ScrapingErro
     }
 
     // If no formats listed, fall back to the top-level url
-    if result.media.is_empty() {
-        if let Some(dl_url) = data.get("url").and_then(|v| v.as_str()) {
-            result.media.push(MediaItem {
-                url: dl_url.to_string(),
-                quality: Some(format!(
-                    "{}p",
-                    data.get("height").and_then(|v| v.as_u64()).unwrap_or(0)
-                )),
-                file_type: Some(MediaType::Video),
-                extension: Some(
-                    data.get("ext")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("mp4")
-                        .to_string(),
-                ),
-                thumbnail: data
-                    .get("thumbnail")
+    if result.media.is_empty()
+        && let Some(dl_url) = data.get("url").and_then(|v| v.as_str())
+    {
+        result.media.push(MediaItem {
+            url: dl_url.to_string(),
+            quality: Some(format!(
+                "{}p",
+                data.get("height").and_then(|v| v.as_u64()).unwrap_or(0)
+            )),
+            file_type: Some(MediaType::Video),
+            extension: Some(
+                data.get("ext")
                     .and_then(|v| v.as_str())
-                    .map(|s| s.to_string()),
-                file_size: None,
-                size_bytes: None,
-                frame_width: None,
-                frame_height: None,
-                note: None,
-            });
-        }
+                    .unwrap_or("mp4")
+                    .to_string(),
+            ),
+            thumbnail: data
+                .get("thumbnail")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            file_size: None,
+            size_bytes: None,
+            frame_width: None,
+            frame_height: None,
+            note: None,
+        });
     }
 
     Ok(result)
@@ -338,32 +338,32 @@ pub async fn fetch_reddit(url: &str) -> Result<DownloadResult, ScrapingError> {
     }
 
     // If no formats listed, fall back to the top-level url
-    if result.media.is_empty() {
-        if let Some(dl_url) = data.get("url").and_then(|v| v.as_str()) {
-            result.media.push(MediaItem {
-                url: dl_url.to_string(),
-                quality: Some(format!(
-                    "{}p",
-                    data.get("height").and_then(|v| v.as_u64()).unwrap_or(0)
-                )),
-                file_type: Some(MediaType::Video),
-                extension: Some(
-                    data.get("ext")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("mp4")
-                        .to_string(),
-                ),
-                thumbnail: data
-                    .get("thumbnail")
+    if result.media.is_empty()
+        && let Some(dl_url) = data.get("url").and_then(|v| v.as_str())
+    {
+        result.media.push(MediaItem {
+            url: dl_url.to_string(),
+            quality: Some(format!(
+                "{}p",
+                data.get("height").and_then(|v| v.as_u64()).unwrap_or(0)
+            )),
+            file_type: Some(MediaType::Video),
+            extension: Some(
+                data.get("ext")
                     .and_then(|v| v.as_str())
-                    .map(|s| s.to_string()),
-                file_size: None,
-                size_bytes: None,
-                frame_width: None,
-                frame_height: None,
-                note: None,
-            });
-        }
+                    .unwrap_or("mp4")
+                    .to_string(),
+            ),
+            thumbnail: data
+                .get("thumbnail")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            file_size: None,
+            size_bytes: None,
+            frame_width: None,
+            frame_height: None,
+            note: None,
+        });
     }
 
     Ok(result)
@@ -433,29 +433,29 @@ pub async fn fetch_streamable(url: &str) -> Result<DownloadResult, ScrapingError
         }
     }
 
-    if result.media.is_empty() {
-        if let Some(dl_url) = data.get("url").and_then(|v| v.as_str()) {
-            result.media.push(MediaItem {
-                url: dl_url.to_string(),
-                quality: None,
-                file_type: Some(MediaType::Video),
-                extension: Some(
-                    data.get("ext")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("mp4")
-                        .to_string(),
-                ),
-                thumbnail: data
-                    .get("thumbnail")
+    if result.media.is_empty()
+        && let Some(dl_url) = data.get("url").and_then(|v| v.as_str())
+    {
+        result.media.push(MediaItem {
+            url: dl_url.to_string(),
+            quality: None,
+            file_type: Some(MediaType::Video),
+            extension: Some(
+                data.get("ext")
                     .and_then(|v| v.as_str())
-                    .map(|s| s.to_string()),
-                file_size: None,
-                size_bytes: None,
-                frame_width: None,
-                frame_height: None,
-                note: None,
-            });
-        }
+                    .unwrap_or("mp4")
+                    .to_string(),
+            ),
+            thumbnail: data
+                .get("thumbnail")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            file_size: None,
+            size_bytes: None,
+            frame_width: None,
+            frame_height: None,
+            note: None,
+        });
     }
 
     Ok(result)

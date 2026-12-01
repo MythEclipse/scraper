@@ -4,21 +4,19 @@
 //! whois, ip-location, tinyurl, check-hosting, cek-resi, hargapangan.
 
 use crate::core::http_client::http_client;
+use crate::core::scraping::pattern::CachedPattern;
 use regex::Regex;
 use reqwest::header::USER_AGENT;
 use scraper::{Html, Selector};
 use serde_json::{Value, json};
-use std::sync::LazyLock;
 use urlencoding::encode as urlencode;
 
 const CHROME_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 
 /// Hostname shape accepted by `fetch_check_hosting`. Compiled once instead of
 /// per request.
-static DOMAIN_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$")
-        .expect("literal hostname regex")
-});
+static DOMAIN_RE: CachedPattern<Regex> =
+    CachedPattern::new(r"^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$");
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -46,6 +44,7 @@ pub async fn fetch_whois(domain: &str) -> Result<Value, String> {
         format!("{}/domain/{}", base, domain)
     };
     let resp = http_client()
+        .map_err(|error| error.to_string())?
         .client()
         .get(&url)
         .header(
@@ -152,6 +151,7 @@ pub async fn fetch_whois(domain: &str) -> Result<Value, String> {
 pub async fn fetch_ip_location(ip: &str) -> Result<Value, String> {
     let url = format!("https://ipapi.co/{}/json/", ip);
     let resp = http_client()
+        .map_err(|error| error.to_string())?
         .client()
         .get(&url)
         .header(USER_AGENT, "nodejs-ipapi-v1.02")
@@ -168,6 +168,7 @@ pub async fn fetch_ip_location(ip: &str) -> Result<Value, String> {
 pub async fn fetch_tinyurl(url: &str) -> Result<Value, String> {
     let api_url = format!("https://tinyurl.com/api-create.php?url={}", urlencode(url));
     let resp = http_client()
+        .map_err(|error| error.to_string())?
         .client()
         .get(&api_url)
         .header(USER_AGENT, CHROME_UA)
@@ -190,12 +191,13 @@ pub async fn fetch_check_hosting(domain: &str) -> Result<Value, String> {
         .trim_start_matches("https://")
         .trim_start_matches("www.")
         .to_string();
-    let domain_re = &*DOMAIN_RE;
+    let domain_re = DOMAIN_RE.get().map_err(|error| error.to_string())?;
     if !domain_re.is_match(&cd) {
         return Err("Invalid domain format".into());
     }
     let url = format!("https://hosting-checker.net/api/hosting/{}", cd);
     let resp = http_client()
+        .map_err(|error| error.to_string())?
         .client()
         .get(&url)
         .header("authority", "hosting-checker.net")
@@ -236,6 +238,7 @@ const BAPANAS_KEY: &str = "zHWbt7U2qvPoUDkiUgvnOqYrtj3zClR7unnH2G4apE7HcMV4QyNC6
 pub async fn fetch_hargapangan() -> Result<Value, String> {
     let url = "https://api-panelhargav2.badanpangan.go.id/api/front/harga-pangan-informasi";
     let resp = http_client()
+        .map_err(|error| error.to_string())?
         .client()
         .get(url)
         .header(USER_AGENT, CHROME_UA)
@@ -262,24 +265,29 @@ pub async fn fetch_hargapangan() -> Result<Value, String> {
 // Cek Resi (cekresi.com) — Indonesian package tracking
 // ---------------------------------------------------------------------------
 
-fn aes_encrypt_resi(resi: &str) -> String {
+fn aes_encrypt_resi(resi: &str) -> Result<String, String> {
     use aes::cipher::{BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
     type Aes128CbcEnc = cbc::Encryptor<aes::Aes128>;
-    let key_hex = "79540e250fdb16afac03e19c46dbdeb3";
-    let iv_hex = "eb2bb9425e81ffa942522e4414e95bd0";
-    let key_bytes = hex::decode(key_hex).expect("bad key hex");
-    let iv_bytes = hex::decode(iv_hex).expect("bad iv hex");
-    // `new_from_slices` replaces the `GenericArray::from_slice` dance: cipher
-    // 0.5 uses `Array` (hybrid-array) and no longer re-exports generic-array.
-    let cipher = Aes128CbcEnc::new_from_slices(&key_bytes, &iv_bytes).expect("valid key/iv length");
+    const KEY: [u8; 16] = [
+        0x79, 0x54, 0x0e, 0x25, 0x0f, 0xdb, 0x16, 0xaf, 0xac, 0x03, 0xe1, 0x9c, 0x46, 0xdb, 0xde,
+        0xb3,
+    ];
+    const IV: [u8; 16] = [
+        0xeb, 0x2b, 0xb9, 0x42, 0x5e, 0x81, 0xff, 0xa9, 0x42, 0x52, 0x2e, 0x44, 0x14, 0xe9, 0x5b,
+        0xd0,
+    ];
+    let cipher = Aes128CbcEnc::new(&KEY.into(), &IV.into());
 
     let data = resi.as_bytes();
     let mut buf = vec![0u8; data.len() + 16];
     buf[..data.len()].copy_from_slice(data);
     let ct = cipher
         .encrypt_padded::<Pkcs7>(&mut buf, data.len())
-        .expect("encrypt");
-    base64::Engine::encode(&base64::engine::general_purpose::STANDARD, ct)
+        .map_err(|error| format!("Could not encrypt tracking request: {error}"))?;
+    Ok(base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        ct,
+    ))
 }
 
 fn detect_ekspedisi(resi: &str) -> Option<&'static str> {
@@ -310,10 +318,10 @@ pub async fn fetch_cek_resi(noresi: &str, ekspedisi: Option<&str>) -> Result<Val
             .ok_or_else(|| "Ekspedisi tidak ditemukan dari nomor resi".to_string())?
             .to_string(),
     };
-    let timers = aes_encrypt_resi(&noresi);
+    let timers = aes_encrypt_resi(&noresi)?;
 
     // 1. GET the form to extract viewstate + secret_key
-    let client = http_client().client();
+    let client = http_client().map_err(|error| error.to_string())?.client();
     let html = client
         .get("https://cekresi.com/")
         .header(USER_AGENT, CHROME_UA)
@@ -325,8 +333,10 @@ pub async fn fetch_cek_resi(noresi: &str, ekspedisi: Option<&str>) -> Result<Val
         .map_err(|e| format!("Body: {}", e))?;
     let (viewstate, secret_key) = {
         let doc = Html::parse_document(&html);
-        let input_sel = Selector::parse(r#"input[name="viewstate"]"#).unwrap();
-        let secret_sel = Selector::parse(r#"input[name="secret_key"]"#).unwrap();
+        let input_sel = Selector::parse(r#"input[name="viewstate"]"#)
+            .map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
+        let secret_sel = Selector::parse(r#"input[name="secret_key"]"#)
+            .map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
         let vs = doc
             .select(&input_sel)
             .next()
@@ -365,7 +375,8 @@ pub async fn fetch_cek_resi(noresi: &str, ekspedisi: Option<&str>) -> Result<Val
     let doc2 = Html::parse_document(&body);
 
     // 3. Parse results
-    let alert_sel = Selector::parse(".alert.alert-success").unwrap();
+    let alert_sel = Selector::parse(".alert.alert-success")
+        .map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
     let success = doc2.select(&alert_sel).next().is_some();
 
     if success {
@@ -374,11 +385,17 @@ pub async fn fetch_cek_resi(noresi: &str, ekspedisi: Option<&str>) -> Result<Val
             .next()
             .map(|e| e.text().collect::<String>().trim().to_string())
             .unwrap_or_default();
-        let table_sel = Selector::parse("table.table-striped tbody tr").unwrap();
+        let table_sel = Selector::parse("table.table-striped tbody tr")
+            .map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
         let mut status = String::new();
         let mut tanggal = String::new();
         for row in doc2.select(&table_sel) {
-            let tds: Vec<_> = row.select(&Selector::parse("td").unwrap()).collect();
+            let tds: Vec<_> = row
+                .select(
+                    &Selector::parse("td")
+                        .map_err(|error| format!("Invalid CSS selector: {error:?}"))?,
+                )
+                .collect();
             if tds.len() >= 3 {
                 let label = tds[0].text().collect::<String>().trim().to_string();
                 let value = tds[2].text().collect::<String>().trim().to_string();
@@ -389,7 +406,8 @@ pub async fn fetch_cek_resi(noresi: &str, ekspedisi: Option<&str>) -> Result<Val
                 }
             }
         }
-        let last_pos = Selector::parse("#last_position").unwrap();
+        let last_pos = Selector::parse("#last_position")
+            .map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
         let last_position = doc2
             .select(&last_pos)
             .next()
@@ -400,11 +418,16 @@ pub async fn fetch_cek_resi(noresi: &str, ekspedisi: Option<&str>) -> Result<Val
         // (tanggal, keterangan). The status table above uses 3 cells, so the
         // 2-cell table after the "History" heading is unambiguous.
         let mut history: Vec<Value> = Vec::new();
-        let table_sel_all = Selector::parse("table").unwrap();
-        let td_sel = Selector::parse("td").unwrap();
+        let table_sel_all =
+            Selector::parse("table").map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
+        let td_sel =
+            Selector::parse("td").map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
         for table in doc2.select(&table_sel_all) {
             let mut rows: Vec<Value> = Vec::new();
-            for tr in table.select(&Selector::parse("tbody tr").unwrap()) {
+            for tr in table.select(
+                &Selector::parse("tbody tr")
+                    .map_err(|error| format!("Invalid CSS selector: {error:?}"))?,
+            ) {
                 let tds: Vec<_> = tr.select(&td_sel).collect();
                 if tds.len() == 2 {
                     rows.push(json!({
@@ -425,7 +448,7 @@ pub async fn fetch_cek_resi(noresi: &str, ekspedisi: Option<&str>) -> Result<Val
             "message": message,
             "data": {
                 "resi": noresi,
-                "ekspedisi": doc2.select(&Selector::parse("#nama_expedisi").unwrap()).next()
+                "ekspedisi": doc2.select(&Selector::parse("#nama_expedisi").map_err(|error| format!("Invalid CSS selector: {error:?}"))?).next()
                     .map(|e| e.text().collect::<String>().trim().to_string()).unwrap_or_default(),
                 "status": status,
                 "tanggalKirim": tanggal,
@@ -434,7 +457,8 @@ pub async fn fetch_cek_resi(noresi: &str, ekspedisi: Option<&str>) -> Result<Val
             }
         }))
     } else {
-        let alert_err = Selector::parse(".alert.alert-danger, .alert.alert-warning").unwrap();
+        let alert_err = Selector::parse(".alert.alert-danger, .alert.alert-warning")
+            .map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
         let message = doc2
             .select(&alert_err)
             .next()
@@ -442,4 +466,23 @@ pub async fn fetch_cek_resi(noresi: &str, ekspedisi: Option<&str>) -> Result<Val
             .unwrap_or_else(|| "Tidak dapat mengambil informasi resi".to_string());
         Ok(json!({"success": false, "message": message}))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn literal_patterns_compile() -> Result<(), crate::core::error::ScrapingError> {
+    DOMAIN_RE.get()?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn tracking_encryption_matches_known_aes_cbc_vectors() -> Result<(), String> {
+    for (input, expected) in [
+        ("", "Cxv/BwdFeVbayYOPncEGog=="),
+        ("JNE123456789", "sKRAUz4CeLbX98eyQscGYw=="),
+    ] {
+        assert_eq!(aes_encrypt_resi(input)?, expected);
+    }
+    Ok(())
 }

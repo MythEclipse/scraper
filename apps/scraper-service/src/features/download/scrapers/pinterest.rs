@@ -70,60 +70,61 @@ fn pinterest_dl_to_download_result(data: &serde_json::Value) -> DownloadResult {
             if let Some(items) = res.get("items").and_then(|v| v.as_array()) {
                 for it in items {
                     // Poster/alt image (i.pinimg.com) — always add.
-                    if let Some(src) = it.get("src").and_then(|v| v.as_str()) {
-                        if !src.is_empty() && !seen.contains(src) {
-                            seen.insert(src.to_string());
-                            media_list.push(MediaItem {
-                                url: src.to_string(),
-                                quality: Some("poster".to_string()),
-                                file_type: Some(MediaType::Image),
-                                extension: Some("jpg".to_string()),
-                                thumbnail: Some(src.to_string()),
-                                file_size: None,
-                                size_bytes: None,
-                                frame_width: None,
-                                frame_height: None,
-                                note: None,
-                            });
-                        }
+                    if let Some(src) = it.get("src").and_then(|v| v.as_str())
+                        && !src.is_empty()
+                        && !seen.contains(src)
+                    {
+                        seen.insert(src.to_string());
+                        media_list.push(MediaItem {
+                            url: src.to_string(),
+                            quality: Some("poster".to_string()),
+                            file_type: Some(MediaType::Image),
+                            extension: Some("jpg".to_string()),
+                            thumbnail: Some(src.to_string()),
+                            file_size: None,
+                            size_bytes: None,
+                            frame_width: None,
+                            frame_height: None,
+                            note: None,
+                        });
                     }
                     // Video HLS stream (v1.pinimg.com/videos).
-                    if let Some(ms) = it.get("media_stream").and_then(|v| v.get("video")) {
-                        if let Some(url) = ms.get("url").and_then(|v| v.as_str()) {
-                            if !url.is_empty() && !seen.contains(url) {
-                                seen.insert(url.to_string());
-                                let (w, h) = match (
-                                    ms.get("resolution").and_then(|v| v.as_array()),
-                                    ms.get("resolution"),
-                                ) {
-                                    (Some(arr), _) if arr.len() >= 2 => (
-                                        arr[0].as_u64().map(|v| v.to_string()),
-                                        arr[1].as_u64().map(|v| v.to_string()),
-                                    ),
-                                    _ => (None, None),
-                                };
-                                let dur = ms.get("duration").and_then(|v| v.as_u64());
-                                media_list.push(MediaItem {
-                                    url: url.to_string(),
-                                    quality: Some(format!(
-                                        "{}x{}",
-                                        w.clone().unwrap_or_else(|| "?".into()),
-                                        h.clone().unwrap_or_else(|| "?".into())
-                                    )),
-                                    file_type: Some(MediaType::Video),
-                                    extension: Some("m3u8".to_string()),
-                                    thumbnail: it
-                                        .get("src")
-                                        .and_then(|v| v.as_str())
-                                        .map(|s| s.to_string()),
-                                    file_size: None,
-                                    size_bytes: None,
-                                    frame_width: w,
-                                    frame_height: h,
-                                    note: dur.map(|d| format!("{}s", d)),
-                                });
-                            }
-                        }
+                    if let Some(ms) = it.get("media_stream").and_then(|v| v.get("video"))
+                        && let Some(url) = ms.get("url").and_then(|v| v.as_str())
+                        && !url.is_empty()
+                        && !seen.contains(url)
+                    {
+                        seen.insert(url.to_string());
+                        let (w, h) = match (
+                            ms.get("resolution").and_then(|v| v.as_array()),
+                            ms.get("resolution"),
+                        ) {
+                            (Some(arr), _) if arr.len() >= 2 => (
+                                arr[0].as_u64().map(|v| v.to_string()),
+                                arr[1].as_u64().map(|v| v.to_string()),
+                            ),
+                            _ => (None, None),
+                        };
+                        let dur = ms.get("duration").and_then(|v| v.as_u64());
+                        media_list.push(MediaItem {
+                            url: url.to_string(),
+                            quality: Some(format!(
+                                "{}x{}",
+                                w.clone().unwrap_or_else(|| "?".into()),
+                                h.clone().unwrap_or_else(|| "?".into())
+                            )),
+                            file_type: Some(MediaType::Video),
+                            extension: Some("m3u8".to_string()),
+                            thumbnail: it
+                                .get("src")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string()),
+                            file_size: None,
+                            size_bytes: None,
+                            frame_width: w,
+                            frame_height: h,
+                            note: dur.map(|d| format!("{}s", d)),
+                        });
                     }
                 }
             }
@@ -169,12 +170,12 @@ pub async fn fetch_pinterest(url: &str) -> Result<DownloadResult, ScrapingError>
     };
 
     // If pinterest-dl returned nothing, fall back to Playwright scraping.
-    if result.media.is_empty() {
-        if let Ok(data) = run_playwright_scraper(url, "pinterest").await {
-            let pw_result = playwright_to_download_result(&data);
-            if !pw_result.media.is_empty() {
-                return Ok(pw_result);
-            }
+    if result.media.is_empty()
+        && let Ok(data) = run_playwright_scraper(url, "pinterest").await
+    {
+        let pw_result = playwright_to_download_result(&data);
+        if !pw_result.media.is_empty() {
+            return Ok(pw_result);
         }
     }
     if result.media.is_empty() {

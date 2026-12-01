@@ -1,4 +1,4 @@
-//! //! Twitter/X downloaders: the tokenless Syndication API (primary) and twitsave (fallback).
+//! Twitter/X downloaders: the tokenless Syndication API (primary) and twitsave (fallback).
 
 use std::time::Duration;
 
@@ -20,7 +20,8 @@ use super::shared::{playwright_to_download_result, run_playwright_scraper};
 /// Verified: returns real downloadable video.twimg.com MP4s (200/206, video/mp4) — no auth.
 async fn fetch_twitter_syndication(url: &str) -> Result<DownloadResult, ScrapingError> {
     // Extract tweet ID from twitter.com/x.com URL
-    let tweet_id = &TWITTER_STATUS_ID
+    let tweet_id = TWITTER_STATUS_ID
+        .get()?
         .captures(url)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().to_string())
@@ -31,7 +32,7 @@ async fn fetch_twitter_syndication(url: &str) -> Result<DownloadResult, Scraping
         tweet_id
     );
 
-    let client = http_client();
+    let client = http_client()?;
     let resp = client
         .client()
         .get(&api_url)
@@ -76,16 +77,15 @@ async fn fetch_twitter_syndication(url: &str) -> Result<DownloadResult, Scraping
                 return;
             }
             if let Some(obj) = n.as_object() {
-                if let Some(video_info) = obj.get("video_info") {
-                    if let Some(vars) = video_info.get("variants").and_then(|v| v.as_array()) {
-                        for v in vars {
-                            if v.get("content_type").and_then(|c| c.as_str()) == Some("video/mp4") {
-                                if let Some(u) = v.get("url").and_then(|x| x.as_str()) {
-                                    let bitrate =
-                                        v.get("bitrate").and_then(|b| b.as_u64()).unwrap_or(0);
-                                    out.push((bitrate, u.to_string()));
-                                }
-                            }
+                if let Some(video_info) = obj.get("video_info")
+                    && let Some(vars) = video_info.get("variants").and_then(|v| v.as_array())
+                {
+                    for v in vars {
+                        if v.get("content_type").and_then(|c| c.as_str()) == Some("video/mp4")
+                            && let Some(u) = v.get("url").and_then(|x| x.as_str())
+                        {
+                            let bitrate = v.get("bitrate").and_then(|b| b.as_u64()).unwrap_or(0);
+                            out.push((bitrate, u.to_string()));
                         }
                     }
                 }
@@ -103,7 +103,7 @@ async fn fetch_twitter_syndication(url: &str) -> Result<DownloadResult, Scraping
     collect(&data, &mut variants);
 
     // Sort by bitrate desc (highest quality first)
-    variants.sort_by(|a, b| b.0.cmp(&a.0));
+    variants.sort_by_key(|variant| std::cmp::Reverse(variant.0));
 
     for (bitrate, video_url) in variants {
         result.media.push(MediaItem {
@@ -125,13 +125,13 @@ async fn fetch_twitter_syndication(url: &str) -> Result<DownloadResult, Scraping
 
 pub async fn fetch_twitter(url: &str) -> Result<DownloadResult, ScrapingError> {
     // Primary: use the tokenless Syndication API (works server-side, no auth)
-    if let Ok(synd_result) = fetch_twitter_syndication(url).await {
-        if !synd_result.media.is_empty() {
-            return Ok(synd_result);
-        }
+    if let Ok(synd_result) = fetch_twitter_syndication(url).await
+        && !synd_result.media.is_empty()
+    {
+        return Ok(synd_result);
     }
 
-    let client = http_client();
+    let client = http_client()?;
     let ua = "PostmanRuntime/7.32.2";
 
     let resp = client
@@ -160,15 +160,29 @@ pub async fn fetch_twitter(url: &str) -> Result<DownloadResult, ScrapingError> {
     // Parse savetwitter HTML inside a block so all scraper types
     // (Html/Selector/ElementRef are NOT Send) go out of scope before the
     // Playwright fallback .await below keeps the future Send.
-    let mut parsed_media: Vec<(String, Option<String>, Option<MediaType>, Option<String>)> =
-        Vec::new();
+    let mut result = DownloadResult::success(None);
+    result.provider = Some("savetwitter".to_string());
     {
         let document = scraper::Html::parse_document(html);
-        let tw_video_sel = &*TW_VIDEO;
+        let tw_video_sel = TW_VIDEO.get()?;
+        let mut push_media = |url, quality, file_type, extension| {
+            result.media.push(MediaItem {
+                url,
+                quality,
+                file_type,
+                extension,
+                thumbnail: None,
+                file_size: None,
+                size_bytes: None,
+                frame_width: None,
+                frame_height: None,
+                note: None,
+            });
+        };
 
         if document.select(tw_video_sel).next().is_some() {
             {
-                for item in document.select(&TW_TEXT_LINK) {
+                for item in document.select(TW_TEXT_LINK.get()?) {
                     let quality_text = item.text().collect::<String>();
                     let quality = if quality_text.contains("(") {
                         quality_text
@@ -182,52 +196,30 @@ pub async fn fetch_twitter(url: &str) -> Result<DownloadResult, ScrapingError> {
                         quality_text.trim().to_string()
                     };
                     let href = item.value().attr("href").unwrap_or("").to_string();
-                    parsed_media.push((
+                    push_media(
                         href,
                         Some(quality),
                         Some(MediaType::Video),
                         Some("mp4".to_string()),
-                    ));
+                    );
                 }
             }
         } else {
             {
-                for item in document.select(&TW_VIDEO_ITEM) {
+                for item in document.select(TW_VIDEO_ITEM.get()?) {
                     let href = item
-                        .select(&TW_ITEM_VIDEO_LINK)
+                        .select(TW_ITEM_VIDEO_LINK.get()?)
                         .next()
                         .and_then(|a| a.value().attr("href"))
                         .map(|s| s.to_string())
                         .unwrap_or_default();
                     if !href.is_empty() {
-                        parsed_media.push((
-                            href,
-                            None,
-                            Some(MediaType::Image),
-                            Some("jpg".to_string()),
-                        ));
+                        push_media(href, None, Some(MediaType::Image), Some("jpg".to_string()));
                     }
                 }
             }
         }
     } // document + selectors dropped here
-
-    let mut result = DownloadResult::success(None);
-    result.provider = Some("savetwitter".to_string());
-    for (href, quality, file_type, extension) in parsed_media {
-        result.media.push(MediaItem {
-            url: href,
-            quality,
-            file_type,
-            extension,
-            thumbnail: None,
-            file_size: None,
-            size_bytes: None,
-            frame_width: None,
-            frame_height: None,
-            note: None,
-        });
-    }
 
     if result.media.is_empty() {
         // Fallback: Playwright browser scraping for Twitter video URLs
@@ -271,7 +263,7 @@ pub async fn fetch_twitter(url: &str) -> Result<DownloadResult, ScrapingError> {
 
 /// Twitter v2 — uses twitsave.com
 pub async fn fetch_twitter_v2(url: &str) -> Result<DownloadResult, ScrapingError> {
-    let client = http_client();
+    let client = http_client()?;
     let html = client
         .client()
         .get(format!("https://twitsave.com/info?url={}", url))
@@ -289,10 +281,10 @@ pub async fn fetch_twitter_v2(url: &str) -> Result<DownloadResult, ScrapingError
     result.provider = Some("twitsave".to_string());
 
     {
-        for item in document.select(&TW_ORIGIN_ITEM) {
-            if let Some(a) = item.select(&ANCHOR).next() {
+        for item in document.select(TW_ORIGIN_ITEM.get()?) {
+            if let Some(a) = item.select(ANCHOR.get()?).next() {
                 let resolution_text = item
-                    .select(&TW_ITEM_BODY)
+                    .select(TW_ITEM_BODY.get()?)
                     .next()
                     .map(|d| d.text().collect::<String>())
                     .unwrap_or_default();

@@ -2,7 +2,7 @@
 //!
 //! Orchestrates repository fetching and caching, and returns pure domain types.
 //! URL construction, HTTP fetching and HTML parsing all live behind
-//! [`KomikComicRepository`], so this layer needs no knowledge of any of them.
+//! [`super::repository::KomikRepository`], so this layer needs no knowledge of any of them.
 
 use crate::core::cache::read_through;
 use crate::core::error::*;

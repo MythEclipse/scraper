@@ -113,7 +113,7 @@ impl Platform {
         };
         SIGNATURES
             .iter()
-            .find(|(domains, _)| domains.iter().any(|d| host_matches(&host, d)))
+            .find(|(domains, _)| domains.iter().any(|d| host_matches(host, d)))
             .map_or(Platform::Unknown, |(_, platform)| *platform)
     }
 
@@ -153,9 +153,9 @@ impl std::fmt::Display for Platform {
     }
 }
 
-/// Extract the lowercase host from a URL, tolerating a missing scheme and
+/// Borrow the host from a URL, tolerating a missing scheme and
 /// stripping userinfo, port, and a leading `www.`.
-fn host_of(url: &str) -> Option<String> {
+fn host_of(url: &str) -> Option<&str> {
     let after_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
     let host_and_path = after_scheme
         .split(['/', '?', '#'])
@@ -163,10 +163,7 @@ fn host_of(url: &str) -> Option<String> {
         .unwrap_or(after_scheme);
     let host = host_and_path.rsplit('@').next().unwrap_or(host_and_path);
     let host = host.split(':').next().unwrap_or(host);
-    let host = host
-        .strip_prefix("www.")
-        .unwrap_or(host)
-        .to_ascii_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(host);
     if host.is_empty() {
         return None;
     }
@@ -175,7 +172,12 @@ fn host_of(url: &str) -> Option<String> {
 
 /// True when `host` is `domain` itself or a subdomain of it.
 fn host_matches(host: &str, domain: &str) -> bool {
-    host == domain || host.ends_with(&format!(".{domain}"))
+    let Some(start) = host.len().checked_sub(domain.len()) else {
+        return false;
+    };
+    host.get(start..)
+        .is_some_and(|suffix| suffix.eq_ignore_ascii_case(domain))
+        && (start == 0 || host.as_bytes()[start - 1] == b'.')
 }
 
 #[cfg(test)]
@@ -235,6 +237,21 @@ mod tests {
         assert_eq!(Platform::detect("https://example.com/x"), Platform::Unknown);
         assert_eq!(Platform::detect(""), Platform::Unknown);
         assert_eq!(Platform::Unknown.as_str(), "unknown");
+    }
+
+    #[test]
+    fn host_matching_preserves_case_and_domain_boundaries() {
+        for (url, expected) in [
+            ("HTTPS://WWW.YouTube.COM/watch?v=x", Platform::YouTube),
+            ("https://user:pass@M.X.COM:443/u", Platform::Twitter),
+            ("https://例え.x.com/u", Platform::Twitter),
+            ("https://notx.com/u", Platform::Unknown),
+            ("https://x.com.evil.test/u", Platform::Unknown),
+            ("https://é.com/u", Platform::Unknown),
+            ("https://example.test/?url=x.com", Platform::Unknown),
+        ] {
+            assert_eq!(Platform::detect(url), expected, "url: {url}");
+        }
     }
 
     #[test]

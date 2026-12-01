@@ -3,8 +3,10 @@
 //! Each endpoint implementation is owned by one source file. The file submits
 //! the same declaration to Axum routing and OpenAPI, avoiding parallel lists.
 use axum::Router;
+use std::sync::LazyLock;
 use utoipa::OpenApi;
 
+#[derive(Clone, Copy)]
 pub struct EndpointPlugin {
     pub method: &'static str,
     pub path: &'static str,
@@ -14,9 +16,23 @@ pub struct EndpointPlugin {
 
 inventory::collect!(EndpointPlugin);
 
+/// Discover plugins once, then share a dense, stable table with every consumer.
+/// Inventory remains the extension point; adding an endpoint never edits this table.
+pub fn endpoints() -> &'static [EndpointPlugin] {
+    static ENDPOINTS: LazyLock<Box<[EndpointPlugin]>> = LazyLock::new(|| {
+        let mut endpoints: Vec<_> = inventory::iter::<EndpointPlugin>
+            .into_iter()
+            .copied()
+            .collect();
+        endpoints.sort_unstable_by_key(|endpoint| (endpoint.method, endpoint.path));
+        endpoints.into_boxed_slice()
+    });
+    &ENDPOINTS
+}
+
 pub fn router() -> Router {
-    inventory::iter::<EndpointPlugin>
-        .into_iter()
+    endpoints()
+        .iter()
         .fold(Router::new(), |router, plugin| (plugin.register)(router))
 }
 
@@ -60,13 +76,12 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
     #[openapi(info(title = "Scraper API", version = "1.0.0"))]
     struct EmptyDocument;
 
-    inventory::iter::<EndpointPlugin>.into_iter().fold(
-        EmptyDocument::openapi(),
-        |mut document, plugin| {
+    endpoints()
+        .iter()
+        .fold(EmptyDocument::openapi(), |mut document, plugin| {
             document.merge((plugin.document)());
             document
-        },
-    )
+        })
 }
 
 #[cfg(test)]
@@ -75,35 +90,12 @@ mod tests {
 
     #[test]
     fn plugin_routes_have_unique_method_and_path_pairs() {
-        let document = openapi();
         let mut routes = std::collections::HashSet::new();
-        for (path, item) in &document.paths.paths {
-            for (method, operation) in [
-                ("GET", &item.get),
-                ("POST", &item.post),
-                ("PUT", &item.put),
-                ("PATCH", &item.patch),
-                ("DELETE", &item.delete),
-            ] {
-                if operation.is_some() {
-                    assert!(routes.insert((method, path)), "duplicate {method} {path}");
-                }
-            }
+        for endpoint in endpoints() {
+            let route = (endpoint.method, endpoint.path);
+            assert!(routes.insert(route), "duplicate {} {}", route.0, route.1);
         }
-        assert_eq!(
-            routes.len(),
-            document
-                .paths
-                .paths
-                .values()
-                .map(|item| {
-                    [&item.get, &item.post, &item.put, &item.patch, &item.delete]
-                        .into_iter()
-                        .filter(|operation| operation.is_some())
-                        .count()
-                })
-                .sum::<usize>()
-        );
+        assert!(!routes.is_empty(), "no endpoint plugins were linked");
     }
 
     /// Every registered plugin must document itself, and every documented path

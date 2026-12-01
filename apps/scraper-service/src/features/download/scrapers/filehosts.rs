@@ -32,6 +32,7 @@ pub async fn fetch_mega(url: &str) -> Result<DownloadResult, ScrapingError> {
         .into_owned();
 
     let file_id = MEGA_FILE_ID
+        .get()?
         .captures(&decoded_url)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().to_string());
@@ -54,7 +55,7 @@ pub async fn fetch_mega(url: &str) -> Result<DownloadResult, ScrapingError> {
         ));
     }
 
-    let client = http_client();
+    let client = http_client()?;
     let headers = {
         let mut h = HeaderMap::new();
         h.insert(USER_AGENT, HeaderValue::from_static("Mozilla/5.0"));
@@ -96,10 +97,10 @@ pub async fn fetch_mega(url: &str) -> Result<DownloadResult, ScrapingError> {
     let first = data.first().unwrap_or(&serde_json::Value::Null);
 
     let mut attrs = None;
-    if let Some(at) = first.get("at") {
-        if let Some(dec) = decrypt_mega_attr(at.as_str().unwrap_or(""), file_key) {
-            attrs = Some(dec);
-        }
+    if let Some(at) = first.get("at")
+        && let Some(dec) = decrypt_mega_attr(at.as_str().unwrap_or(""), file_key)
+    {
+        attrs = Some(dec);
     }
 
     let mut result = DownloadResult::success(
@@ -208,7 +209,7 @@ fn decrypt_aes_128_cbc(key: &[u8], _iv: &[u8], enc: &str) -> Option<String> {
 }
 
 pub async fn fetch_terabox(url: &str) -> Result<DownloadResult, ScrapingError> {
-    let pattern = &*TERABOX_SURL;
+    let pattern = TERABOX_SURL.get()?;
 
     let mut surl = pattern
         .captures(url)
@@ -217,11 +218,11 @@ pub async fn fetch_terabox(url: &str) -> Result<DownloadResult, ScrapingError> {
 
     if surl.is_none() {
         // Try resolving redirect
-        if !TERABOX_HOST.is_match(url) {
+        if !TERABOX_HOST.get()?.is_match(url) {
             return Ok(DownloadResult::error("Invalid TeraBox URL."));
         }
 
-        let client = http_client();
+        let client = http_client()?;
         let resp = client
             .client()
             .get(url)
@@ -245,7 +246,7 @@ pub async fn fetch_terabox(url: &str) -> Result<DownloadResult, ScrapingError> {
         .unwrap_or_else(|_| "http://127.0.0.1:4092".to_string());
     let resolve_url = format!("{}/resolve?surl={}", resolver_url, surl);
 
-    let client = http_client();
+    let client = http_client()?;
     let resp = client
         .client()
         .get(&resolve_url)
@@ -368,13 +369,14 @@ pub async fn fetch_terabox(url: &str) -> Result<DownloadResult, ScrapingError> {
 
 pub async fn fetch_doodstream(url: &str) -> Result<DownloadResult, ScrapingError> {
     let id = PIXELDRAIN_ID
+        .get()?
         .captures(url)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str())
         .ok_or_else(|| ScrapingError::Http("Linknya tidak bisa diproses".to_string()))?;
 
     let proxy = "https://rv.lil-hacker.workers.dev/proxy?mirror=dood&url=";
-    let client = http_client();
+    let client = http_client()?;
 
     // Get metadata from dood.li page
     let page_html = client
@@ -394,14 +396,20 @@ pub async fn fetch_doodstream(url: &str) -> Result<DownloadResult, ScrapingError
     // dropped before async points.
     let (page_title, page_length, page_uploadate) = {
         let document = scraper::Html::parse_document(&page_html);
-        let text = |sel: &str| {
-            document
-                .select(&scraper::Selector::parse(sel).unwrap())
+        let text = |sel: &str| -> Result<String, ScrapingError> {
+            let selector = scraper::Selector::parse(sel)
+                .map_err(|error| ScrapingError::Parse(format!("Invalid selector: {error:?}")))?;
+            Ok(document
+                .select(&selector)
                 .next()
                 .map(|e| e.text().collect::<String>().trim().to_string())
-                .unwrap_or_default()
+                .unwrap_or_default())
         };
-        (text(".title-wrap h4"), text(".length"), text(".uploadate"))
+        (
+            text(".title-wrap h4")?,
+            text(".length")?,
+            text(".uploadate")?,
+        )
     };
 
     // Get embedded player page
@@ -426,6 +434,7 @@ pub async fn fetch_doodstream(url: &str) -> Result<DownloadResult, ScrapingError
         .map_err(|e| ScrapingError::Http(format!("DoodStream embed read failed: {}", e)))?;
 
     let cdn_match = MEDIAFIRE_CDN
+        .get()?
         .captures(&embed_resp)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().to_string());
@@ -504,12 +513,13 @@ pub async fn fetch_doodstream(url: &str) -> Result<DownloadResult, ScrapingError
 pub async fn fetch_krakenfiles(url: &str) -> Result<DownloadResult, ScrapingError> {
     // Parse file ID from krakenfiles.com URL
     let file_id = KRAKENFILES_ID
+        .get()?
         .captures(url)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str())
         .ok_or_else(|| ScrapingError::Http("Invalid KrakenFiles URL".to_string()))?;
 
-    let client = http_client();
+    let client = http_client()?;
     let resp = client
         .client()
         .post(format!("https://krakenfiles.com/v/{}", file_id))
@@ -553,7 +563,7 @@ pub async fn fetch_krakenfiles(url: &str) -> Result<DownloadResult, ScrapingErro
 }
 
 pub async fn fetch_pixeldrain(url: &str) -> Result<DownloadResult, ScrapingError> {
-    let client = http_client();
+    let client = http_client()?;
     let html = client
         .client()
         .get(url)
@@ -566,7 +576,7 @@ pub async fn fetch_pixeldrain(url: &str) -> Result<DownloadResult, ScrapingError
         .await
         .map_err(|e| ScrapingError::Http(format!("PixelDrain read failed: {}", e)))?;
 
-    let re = &*MEDIAFIRE_VIEWER_DATA;
+    let re = MEDIAFIRE_VIEWER_DATA.get()?;
     let m = re
         .captures(&html)
         .and_then(|c| c.get(1))
@@ -601,9 +611,9 @@ pub async fn fetch_pixeldrain(url: &str) -> Result<DownloadResult, ScrapingError
 
 pub async fn fetch_gdrive(url: &str) -> Result<DownloadResult, ScrapingError> {
     let mut result = DownloadResult::error("Invalid Google Drive URL");
-    let id_re = &*MEDIAFIRE_ID_PARAM;
-    if let Some(caps) = id_re.captures(url) {
-        let file_id = caps.get(1).unwrap().as_str();
+    let id_re = MEDIAFIRE_ID_PARAM.get()?;
+    if let Some(capture) = id_re.captures(url).and_then(|captures| captures.get(1)) {
+        let file_id = capture.as_str();
         let download_url = format!("https://drive.google.com/uc?id={}&export=download", file_id);
         result = DownloadResult::success(None);
         result.provider = Some("gdrive".to_string());
@@ -624,7 +634,7 @@ pub async fn fetch_gdrive(url: &str) -> Result<DownloadResult, ScrapingError> {
 }
 
 pub async fn fetch_mediafire(url: &str) -> Result<DownloadResult, ScrapingError> {
-    let client = http_client();
+    let client = http_client()?;
     let html = client
         .client()
         .get(url)
@@ -642,7 +652,7 @@ pub async fn fetch_mediafire(url: &str) -> Result<DownloadResult, ScrapingError>
         .map_err(|e| ScrapingError::Http(format!("MediaFire response read failed: {}", e)))?;
 
     let document = scraper::Html::parse_document(&html);
-    let dl_sel = &*MEDIAFIRE_DOWNLOAD_LINK;
+    let dl_sel = MEDIAFIRE_DOWNLOAD_LINK.get()?;
     let download_url = document
         .select(dl_sel)
         .next()
@@ -650,7 +660,7 @@ pub async fn fetch_mediafire(url: &str) -> Result<DownloadResult, ScrapingError>
         .map(|s| s.to_string());
 
     let title = {
-        let title_sel = &*H1;
+        let title_sel = H1.get()?;
         document
             .select(title_sel)
             .next()

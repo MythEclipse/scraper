@@ -21,7 +21,7 @@ pub async fn fetch_bmkg() -> Result<Value, String> {
     let mut terkini: Vec<Value> = Vec::new();
     let mut dirasakan: Vec<Value> = Vec::new();
     for url in urls {
-        let resp = http_client()
+        let resp = http_client().map_err(|error| error.to_string())?
             .client()
             .get(url)
             .header(
@@ -103,14 +103,14 @@ pub async fn fetch_jadwal_sholat(kota: &str) -> Result<Value, String> {
             "https://api.myquran.com/v2/sholat/jadwal/{}/{}/{}/{}",
             cid, year, month, day
         );
-        if let Ok(sched) = get_json(&jadwal_url).await {
-            if let Some(d) = sched.get("data") {
-                results.push(json!({
-                    "lokasi": d.get("lokasi").cloned().unwrap_or(Value::Null),
-                    "daerah": d.get("daerah").cloned().unwrap_or(Value::Null),
-                    "jadwal": d.get("jadwal").cloned().unwrap_or(Value::Null),
-                }));
-            }
+        if let Ok(sched) = get_json(&jadwal_url).await
+            && let Some(d) = sched.get("data")
+        {
+            results.push(json!({
+                "lokasi": d.get("lokasi").cloned().unwrap_or(Value::Null),
+                "daerah": d.get("daerah").cloned().unwrap_or(Value::Null),
+                "jadwal": d.get("jadwal").cloned().unwrap_or(Value::Null),
+            }));
         }
     }
 
@@ -138,7 +138,7 @@ pub async fn fetch_google(query: &str) -> Result<Value, String> {
         "https://www.google.com/search?q={}&safe=off&hl=en&gl=us",
         urlencode(query)
     );
-    let resp = http_client()
+    let resp = http_client().map_err(|error| error.to_string())?
         .client()
         .get(&url)
         .header(USER_AGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36")
@@ -152,10 +152,13 @@ pub async fn fetch_google(query: &str) -> Result<Value, String> {
         .map_err(|e| format!("Failed to read body: {}", e))?;
 
     let document = Html::parse_document(&body);
-    let result_sel =
-        Selector::parse("div.g, div[data-hveid]").unwrap_or_else(|_| Selector::parse("a").unwrap());
-    let link_sel = Selector::parse("a").unwrap();
-    let h3_sel = Selector::parse("h3").unwrap();
+    let result_sel = Selector::parse("div.g, div[data-hveid]")
+        .or_else(|_| Selector::parse("a"))
+        .map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
+    let link_sel =
+        Selector::parse("a").map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
+    let h3_sel =
+        Selector::parse("h3").map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
 
     let mut results: Vec<Value> = Vec::new();
     for node in document.select(&result_sel) {
@@ -213,7 +216,7 @@ pub async fn fetch_yt_search(query: &str) -> Result<Value, String> {
 // ============================================================================
 
 async fn get_json(url: &str) -> Result<Value, String> {
-    let resp = http_client()
+    let resp = http_client().map_err(|error| error.to_string())?
         .client()
         .get(url)
         .header(USER_AGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36")

@@ -127,7 +127,7 @@ pub struct SmtpConfig {
 /// MinIO/S3-compatible storage configuration
 #[derive(Debug, Clone)]
 pub struct MinioConfig {
-    /// MinIO endpoint URL (e.g., "https://cdn.asepharyana.my.id")
+    /// MinIO endpoint URL (e.g., `https://cdn.asepharyana.my.id`)
     pub endpoint: String,
     /// Bucket name
     pub bucket_name: String,

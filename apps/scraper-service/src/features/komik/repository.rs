@@ -67,8 +67,8 @@ impl KomikRepository {
     }
 }
 
-impl KomikRepository {
-    pub fn default() -> Self {
+impl Default for KomikRepository {
+    fn default() -> Self {
         Self::new()
     }
 }

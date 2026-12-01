@@ -138,8 +138,6 @@ impl DownloaderUseCases {
 ///
 /// Pure: no network, no cache, so it lives beside the use cases rather than in
 /// the repository.
-pub fn detect_platform(url: &str) -> String {
-    crate::features::download::platform::Platform::detect(url)
-        .as_str()
-        .to_string()
+pub fn detect_platform(url: &str) -> &'static str {
+    crate::features::download::platform::Platform::detect(url).as_str()
 }

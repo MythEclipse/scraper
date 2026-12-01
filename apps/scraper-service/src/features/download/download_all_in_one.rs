@@ -29,17 +29,11 @@ pub async fn handler(
         .as_deref()
         .map(|v| v == "true" || v == "1")
         .unwrap_or(false);
-    let result = if merge {
+    let result = if merge && use_cases::detect_platform(&params.url) == "youtube" {
         // All-in-one with merge=true → force merge for YouTube URLs.
-        if use_cases::detect_platform(&params.url) == "youtube" {
-            use_cases::use_cases()
-                .download_youtube_merge(&params.url, params.quality.as_deref().unwrap_or("720"))
-                .await?
-        } else {
-            use_cases::use_cases()
-                .download_all_in_one(&params.url, params.cookies.as_deref())
-                .await?
-        }
+        use_cases::use_cases()
+            .download_youtube_merge(&params.url, params.quality.as_deref().unwrap_or("720"))
+            .await?
     } else {
         use_cases::use_cases()
             .download_all_in_one(&params.url, params.cookies.as_deref())

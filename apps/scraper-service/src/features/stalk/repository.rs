@@ -3,22 +3,21 @@
 //! Ported from Shirokami-API `scraper/stalk/*.js`.
 
 use crate::core::http_client::http_client;
+use crate::core::scraping::pattern::CachedPattern;
 use regex::Regex;
 use reqwest::header::USER_AGENT;
 use serde_json::{Value, json};
-use std::sync::LazyLock;
 
 /// Video id embedded in a YouTube thumbnail URL (`i.ytimg.com/vi/<id>/...`).
 /// Compiled once — this used to recompile per video in a search result list.
-static YT_THUMB_VIDEO_ID: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"vi/([A-Za-z0-9_-]{11})/").expect("literal youtube thumbnail regex")
-});
+static YT_THUMB_VIDEO_ID: CachedPattern<Regex> = CachedPattern::new(r"vi/([A-Za-z0-9_-]{11})/");
 
 /// GitHub user stalk via public API.
 pub async fn fetch_github_stalk(username: &str) -> Result<Value, String> {
     let url = format!("https://api.github.com/users/{}", username);
 
     let resp = http_client()
+        .map_err(|error| error.to_string())?
         .client()
         .get(&url)
         .header(USER_AGENT, "Scraper/1.0")
@@ -69,7 +68,7 @@ pub async fn fetch_github_stalk(username: &str) -> Result<Value, String> {
 pub async fn fetch_youtube_stalk(username: &str) -> Result<Value, String> {
     let url = format!("https://youtube.com/@{username}/videos?hl=en&gl=US");
 
-    let resp = http_client()
+    let resp = http_client().map_err(|error| error.to_string())?
         .client()
         .get(&url)
         .header(USER_AGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36")
@@ -133,20 +132,19 @@ pub async fn fetch_youtube_stalk(username: &str) -> Result<Value, String> {
     {
         if let Some(rows) = header
             .pointer("/content/pageHeaderViewModel/metadata/contentMetadataViewModel/metadataRows")
+            && let Some(arr) = rows.as_array()
         {
-            if let Some(arr) = rows.as_array() {
-                for row in arr {
-                    if let Some(parts) = row.get("metadataParts").and_then(|p| p.as_array()) {
-                        for part in parts {
-                            let text = part
-                                .pointer("/text/content")
-                                .and_then(|t| t.as_str())
-                                .unwrap_or("");
-                            if text.contains("subscriber") {
-                                channel["subscriberCount"] = json!(text.trim());
-                            } else if text.contains(" video") || text.ends_with(" videos") {
-                                channel["videoCount"] = json!(text.trim());
-                            }
+            for row in arr {
+                if let Some(parts) = row.get("metadataParts").and_then(|p| p.as_array()) {
+                    for part in parts {
+                        let text = part
+                            .pointer("/text/content")
+                            .and_then(|t| t.as_str())
+                            .unwrap_or("");
+                        if text.contains("subscriber") {
+                            channel["subscriberCount"] = json!(text.trim());
+                        } else if text.contains(" video") || text.ends_with(" videos") {
+                            channel["videoCount"] = json!(text.trim());
                         }
                     }
                 }
@@ -156,11 +154,9 @@ pub async fn fetch_youtube_stalk(username: &str) -> Result<Value, String> {
         if let Some(sources) = header
             .pointer("/content/pageHeaderViewModel/image/decoratedAvatarViewModel/avatar/avatarViewModel/image/sources")
             .and_then(|s| s.as_array())
-        {
-            if !sources.is_empty() {
+            && !sources.is_empty() {
                 channel["avatarUrl"] = sources[0].get("url").cloned().unwrap_or(Value::Null);
             }
-        }
     }
 
     // Videos list (up to 5). The `/videos` subpage uses richGridRenderer with
@@ -180,39 +176,35 @@ pub async fn fetch_youtube_stalk(username: &str) -> Result<Value, String> {
     }
 
     // Fallback: source's shelfRenderer/horizontalListRenderer approach.
-    if videos.is_empty() {
-        if let Some(tabs) = parsed
+    if videos.is_empty()
+        && let Some(tabs) = parsed
             .pointer("/contents/twoColumnBrowseResultsRenderer/tabs")
             .and_then(|t| t.as_array())
-        {
-            if let Some(contents) = tabs
-                .first()
-                .and_then(|t| t.pointer("/tabRenderer/content/sectionListRenderer/contents"))
-                .and_then(|c| c.as_array())
+        && let Some(contents) = tabs
+            .first()
+            .and_then(|t| t.pointer("/tabRenderer/content/sectionListRenderer/contents"))
+            .and_then(|c| c.as_array())
+    {
+        for item in contents {
+            if let Some(section) = item.get("itemSectionRenderer")
+                && let Some(inner) = section.get("contents").and_then(|c| c.as_array())
             {
-                for item in contents {
-                    if let Some(section) = item.get("itemSectionRenderer") {
-                        if let Some(inner) = section.get("contents").and_then(|c| c.as_array()) {
-                            for content in inner {
-                                if let Some(shelf) = content.get("shelfRenderer") {
-                                    if let Some(items) = shelf
-                                        .pointer("/content/horizontalListRenderer/items")
-                                        .and_then(|i| i.as_array())
-                                    {
-                                        for video in items {
-                                            if let Some(gv) = video.get("gridVideoRenderer") {
-                                                videos.push(video_from_grid_video(gv));
-                                            }
-                                        }
-                                    }
-                                }
+                for content in inner {
+                    if let Some(shelf) = content.get("shelfRenderer")
+                        && let Some(items) = shelf
+                            .pointer("/content/horizontalListRenderer/items")
+                            .and_then(|i| i.as_array())
+                    {
+                        for video in items {
+                            if let Some(gv) = video.get("gridVideoRenderer") {
+                                videos.push(video_from_grid_video(gv));
                             }
                         }
                     }
-                    if videos.len() >= 5 {
-                        break;
-                    }
                 }
+            }
+            if videos.len() >= 5 {
+                break;
             }
         }
     }
@@ -263,15 +255,15 @@ fn extract_balanced_json(body: &str, open_brace: usize) -> Result<String, String
 fn walk_video_grid(node: &Value, out: &mut Vec<Value>) {
     match node {
         Value::Object(map) => {
-            if let Some(item) = map.get("richItemRenderer") {
-                if let Some(content) = item.get("content") {
-                    if let Some(v) = content.get("videoRenderer") {
-                        out.push(video_from_video_renderer(v));
-                    } else if let Some(lv) = content.get("lockupViewModel") {
-                        out.push(video_from_lockup(lv));
-                    } else if let Some(sh) = content.get("shortsLockupViewModel") {
-                        out.push(video_from_shorts(sh));
-                    }
+            if let Some(item) = map.get("richItemRenderer")
+                && let Some(content) = item.get("content")
+            {
+                if let Some(v) = content.get("videoRenderer") {
+                    out.push(video_from_video_renderer(v));
+                } else if let Some(lv) = content.get("lockupViewModel") {
+                    out.push(video_from_lockup(lv));
+                } else if let Some(sh) = content.get("shortsLockupViewModel") {
+                    out.push(video_from_shorts(sh));
                 }
             }
             for v in map.values() {
@@ -330,7 +322,9 @@ fn video_from_lockup(lv: &Value) -> Value {
         .and_then(|u| u.as_str())
         .unwrap_or("");
     let video_id = YT_THUMB_VIDEO_ID
-        .captures(thumb)
+        .get()
+        .ok()
+        .and_then(|regex| regex.captures(thumb))
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().to_string())
         .unwrap_or_default();
@@ -430,6 +424,7 @@ fn video_from_grid_video(gv: &Value) -> Value {
 pub async fn fetch_twitter_stalk(username: &str) -> Result<Value, String> {
     let url = format!("https://api.fxtwitter.com/{}", username);
     let resp = http_client()
+        .map_err(|error| error.to_string())?
         .client()
         .get(&url)
         .header(
@@ -461,4 +456,11 @@ pub async fn fetch_twitter_stalk(username: &str) -> Result<Value, String> {
             "website": u.get("website").cloned().unwrap_or(Value::Null),
         }
     }))
+}
+
+#[cfg(test)]
+#[test]
+fn literal_patterns_compile() -> Result<(), crate::core::error::ScrapingError> {
+    YT_THUMB_VIDEO_ID.get()?;
+    Ok(())
 }

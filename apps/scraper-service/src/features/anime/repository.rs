@@ -66,8 +66,8 @@ impl OtakudesuRepository {
     }
 }
 
-impl OtakudesuRepository {
-    pub fn default() -> Self {
+impl Default for OtakudesuRepository {
+    fn default() -> Self {
         Self::new()
     }
 }

@@ -28,6 +28,7 @@ pub async fn fetch_brat_animated(text: &str) -> Result<Vec<u8>, String> {
 
 async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
     let resp = http_client()
+        .map_err(|error| error.to_string())?
         .client()
         .get(url)
         .header(USER_AGENT, BRAT_UA)

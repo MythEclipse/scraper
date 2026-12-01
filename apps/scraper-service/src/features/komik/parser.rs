@@ -4,45 +4,38 @@ use crate::core::scraping::parsing_utils::parse_html;
 use crate::core::scraping::parsing_utils::{
     attr, attr_from, attr_from_or, selector, text, text_from_or,
 };
+use crate::core::scraping::pattern::CachedPattern;
 use crate::core::text::contains_ignore_ascii_case;
 use crate::features::komik::model::{Chapter, ChapterData, DetailData, KomikGenre, KomikItem};
 use rayon::prelude::*;
 use regex::Regex;
-use std::sync::LazyLock;
 use tracing::info;
 
-static TD_LAST_SELECTOR: LazyLock<scraper::Selector> =
-    LazyLock::new(|| selector("td:last-child").unwrap());
-static TITLE_SELECTOR: LazyLock<scraper::Selector> =
-    LazyLock::new(|| selector("div#Judul h1 span[itemprop=\"name\"]").unwrap());
-static H1_SELECTOR: LazyLock<scraper::Selector> = LazyLock::new(|| selector("h1").unwrap());
-static TITLE_TAG_SELECTOR: LazyLock<scraper::Selector> =
-    LazyLock::new(|| selector("title").unwrap());
-static INFO_ROW_SELECTOR: LazyLock<scraper::Selector> =
-    LazyLock::new(|| selector("table.inftable tr").unwrap());
-static POSTER_SELECTOR: LazyLock<scraper::Selector> =
-    LazyLock::new(|| selector("section#Informasi .ims img").unwrap());
-static DESC_SELECTOR: LazyLock<scraper::Selector> = LazyLock::new(|| selector("p.desc").unwrap());
-static CHAPTER_LIST_SELECTOR: LazyLock<scraper::Selector> =
-    LazyLock::new(|| selector("#Daftar_Chapter tr, tbody#daftarChapter tr").unwrap());
-static DATE_LINK_SELECTOR: LazyLock<scraper::Selector> =
-    LazyLock::new(|| selector("td.tanggalseries, .tanggalseries").unwrap());
-static JUDUL2_SELECTOR: LazyLock<scraper::Selector> =
-    LazyLock::new(|| selector("div.judul2").unwrap());
-static GENRE_SELECTOR: LazyLock<scraper::Selector> =
-    LazyLock::new(|| selector("ul.genre li a").unwrap());
-static CHAPTER_LINK_SELECTOR: LazyLock<scraper::Selector> =
-    LazyLock::new(|| selector("td.judulseries a").unwrap());
-static CHAPTER_TITLE_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)(?:chapter|ch\.?)\s*([\d\.]+)").expect("literal regex"));
-static CHAPTER_NUMBER_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"([\d\.]+)").expect("literal regex"));
+static TD_LAST_SELECTOR: CachedPattern<scraper::Selector> = CachedPattern::new("td:last-child");
+static TITLE_SELECTOR: CachedPattern<scraper::Selector> =
+    CachedPattern::new("div#Judul h1 span[itemprop=\"name\"]");
+static H1_SELECTOR: CachedPattern<scraper::Selector> = CachedPattern::new("h1");
+static TITLE_TAG_SELECTOR: CachedPattern<scraper::Selector> = CachedPattern::new("title");
+static INFO_ROW_SELECTOR: CachedPattern<scraper::Selector> =
+    CachedPattern::new("table.inftable tr");
+static POSTER_SELECTOR: CachedPattern<scraper::Selector> =
+    CachedPattern::new("section#Informasi .ims img");
+static DESC_SELECTOR: CachedPattern<scraper::Selector> = CachedPattern::new("p.desc");
+static CHAPTER_LIST_SELECTOR: CachedPattern<scraper::Selector> =
+    CachedPattern::new("#Daftar_Chapter tr, tbody#daftarChapter tr");
+static DATE_LINK_SELECTOR: CachedPattern<scraper::Selector> =
+    CachedPattern::new("td.tanggalseries, .tanggalseries");
+static JUDUL2_SELECTOR: CachedPattern<scraper::Selector> = CachedPattern::new("div.judul2");
+static GENRE_SELECTOR: CachedPattern<scraper::Selector> = CachedPattern::new("ul.genre li a");
+static CHAPTER_LINK_SELECTOR: CachedPattern<scraper::Selector> =
+    CachedPattern::new("td.judulseries a");
+static CHAPTER_TITLE_REGEX: CachedPattern<Regex> =
+    CachedPattern::new(r"(?i)(?:chapter|ch\.?)\s*([\d\.]+)");
+static CHAPTER_NUMBER_REGEX: CachedPattern<Regex> = CachedPattern::new(r"([\d\.]+)");
 /// `/genre/<slug>` inside a genre link.
-static GENRE_SLUG_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"/genre/([^/]+)").expect("literal regex"));
+static GENRE_SLUG_REGEX: CachedPattern<Regex> = CachedPattern::new(r"/genre/([^/]+)");
 /// Trailing path segment of a URL.
-static SLUG_TAIL_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"/([^/]+)/?$").expect("literal regex"));
+static SLUG_TAIL_REGEX: CachedPattern<Regex> = CachedPattern::new(r"/([^/]+)/?$");
 
 pub fn parse_genres(html: &str) -> Result<Vec<KomikGenre>, ScrapingError> {
     let document = parse_html(html);
@@ -54,7 +47,7 @@ pub fn parse_genres(html: &str) -> Result<Vec<KomikGenre>, ScrapingError> {
         selector(".ls3p h4, h4").ok_or(ScrapingError::Parse("Selector error".to_string()))?;
     let genre_link_selector =
         selector("a[href*='/genre/']").ok_or(ScrapingError::Parse("Selector error".to_string()))?;
-    let slug_regex = &*GENRE_SLUG_REGEX;
+    let slug_regex = GENRE_SLUG_REGEX.get()?;
 
     for element in document.select(&genre_selector) {
         let name = text_from_or(&element, &genre_name_selector, "");
@@ -204,10 +197,9 @@ pub fn parse_komik_chapter_document(
             .or_else(|| {
                 attr(&el, "srcset").and_then(|s| s.split_whitespace().next().map(|s| s.to_string()))
             })
+            && !forbidden_images.contains(&src.as_str())
         {
-            if !forbidden_images.contains(&src.as_str()) {
-                images.push(src);
-            }
+            images.push(src);
         }
     }
 
@@ -242,7 +234,7 @@ fn extract_value_after_keyword(full_text: &str, keywords: &[&str], default_index
     // Two passes — every `keyword:` before any `keyword ` — so the lookup order
     // is exactly what the old `format!("{keyword}:")` / `format!("{keyword} ")`
     // pair did, without allocating a String per keyword per row.
-    for separator in [b':', b' '] {
+    for separator in *b": " {
         for keyword in keywords {
             let mut from = 0;
             while let Some(relative) = lower_text[from..].find(keyword) {
@@ -266,7 +258,7 @@ fn find_table_row_with_text<'a>(
 ) -> Option<String> {
     let lower_text_fragments: Vec<String> =
         text_fragments.iter().map(|&s| s.to_lowercase()).collect();
-    let td_last_selector = &*TD_LAST_SELECTOR;
+    let td_last_selector = TD_LAST_SELECTOR.get().ok()?;
 
     info_rows
         .iter()
@@ -290,17 +282,17 @@ pub fn parse_komik_detail_document(html: &str) -> Result<DetailData, ScrapingErr
 
     let document = parse_html(html);
 
-    let title_selector = &*TITLE_SELECTOR;
-    let h1_selector = &*H1_SELECTOR;
-    let title_tag_selector = &*TITLE_TAG_SELECTOR;
-    let info_row_selector = &*INFO_ROW_SELECTOR;
-    let poster_selector = &*POSTER_SELECTOR;
-    let desc_selector = &*DESC_SELECTOR;
-    let chapter_list_selector = &*CHAPTER_LIST_SELECTOR;
-    let date_link_selector = &*DATE_LINK_SELECTOR;
-    let judul2_selector = &*JUDUL2_SELECTOR;
-    let genre_selector = &*GENRE_SELECTOR;
-    let chapter_link_selector = &*CHAPTER_LINK_SELECTOR;
+    let title_selector = TITLE_SELECTOR.get()?;
+    let h1_selector = H1_SELECTOR.get()?;
+    let title_tag_selector = TITLE_TAG_SELECTOR.get()?;
+    let info_row_selector = INFO_ROW_SELECTOR.get()?;
+    let poster_selector = POSTER_SELECTOR.get()?;
+    let desc_selector = DESC_SELECTOR.get()?;
+    let chapter_list_selector = CHAPTER_LIST_SELECTOR.get()?;
+    let date_link_selector = DATE_LINK_SELECTOR.get()?;
+    let judul2_selector = JUDUL2_SELECTOR.get()?;
+    let genre_selector = GENRE_SELECTOR.get()?;
+    let chapter_link_selector = CHAPTER_LINK_SELECTOR.get()?;
 
     let title = document
         .select(title_selector)
@@ -487,16 +479,18 @@ pub fn parse_komik_detail_document(html: &str) -> Result<DetailData, ScrapingErr
         })
         .collect();
 
+    let chapter_title_regex = CHAPTER_TITLE_REGEX.get()?;
+    let chapter_number_regex = CHAPTER_NUMBER_REGEX.get()?;
     let chapters: Vec<Chapter> = raw_chapter_data
         .par_iter()
         .filter_map(|(chapter_text, date_text, href_text)| {
             let chapter = {
                 let trimmed_chapter_text = chapter_text.trim();
-                if let Some(captures) = CHAPTER_TITLE_REGEX.captures(trimmed_chapter_text) {
+                if let Some(captures) = chapter_title_regex.captures(trimmed_chapter_text) {
                     captures
                         .get(1)
                         .map_or(trimmed_chapter_text.to_string(), |m| m.as_str().to_string())
-                } else if let Some(captures) = CHAPTER_NUMBER_REGEX.captures(trimmed_chapter_text) {
+                } else if let Some(captures) = chapter_number_regex.captures(trimmed_chapter_text) {
                     captures
                         .get(1)
                         .map_or(trimmed_chapter_text.to_string(), |m| m.as_str().to_string())
@@ -566,7 +560,7 @@ pub fn parse_genre_page(
         .ok_or(ScrapingError::Parse("Selector error".to_string()))?;
     let next_selector =
         selector("span[hx-get]").ok_or(ScrapingError::Parse("Selector error".to_string()))?;
-    let slug_regex = &*SLUG_TAIL_REGEX;
+    let slug_regex = SLUG_TAIL_REGEX.get()?;
 
     for element in document.select(&item_selector) {
         let title = text_from_or(&element, &title_selector, "");
@@ -634,4 +628,26 @@ pub fn parse_genre_page(
     };
 
     Ok((komik_list, pagination))
+}
+
+#[cfg(test)]
+#[test]
+fn literal_patterns_compile() -> Result<(), ScrapingError> {
+    TD_LAST_SELECTOR.get()?;
+    TITLE_SELECTOR.get()?;
+    H1_SELECTOR.get()?;
+    TITLE_TAG_SELECTOR.get()?;
+    INFO_ROW_SELECTOR.get()?;
+    POSTER_SELECTOR.get()?;
+    DESC_SELECTOR.get()?;
+    CHAPTER_LIST_SELECTOR.get()?;
+    DATE_LINK_SELECTOR.get()?;
+    JUDUL2_SELECTOR.get()?;
+    GENRE_SELECTOR.get()?;
+    CHAPTER_LINK_SELECTOR.get()?;
+    CHAPTER_TITLE_REGEX.get()?;
+    CHAPTER_NUMBER_REGEX.get()?;
+    GENRE_SLUG_REGEX.get()?;
+    SLUG_TAIL_REGEX.get()?;
+    Ok(())
 }

@@ -13,48 +13,56 @@ use serde_json::Value;
 
 mod support;
 
-fn assert_wire_shape<T: Serialize>(name: &str, dto: T) {
+fn assert_wire_shape<T: Serialize>(name: &str, dto: T) -> Result<(), Box<dyn std::error::Error>> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/wire")
         .join(format!("{name}.json"));
-    let golden = fs::read_to_string(&path).expect("golden fixture is readable");
-    let expected: Value = serde_json::from_str(&golden).expect("golden is valid JSON");
-    let actual = serde_json::to_value(&dto).expect("dto serializes");
+    let golden = fs::read_to_string(&path)?;
+    let expected: Value = serde_json::from_str(&golden)?;
+    let actual = serde_json::to_value(&dto)?;
 
     assert_eq!(actual, expected, "wire contract drifted for {name}");
+    Ok(())
 }
 
 #[test]
-fn pagination_matches() {
-    assert_wire_shape("pagination", support::wire_fixtures::pagination());
+fn pagination_matches() -> Result<(), Box<dyn std::error::Error>> {
+    assert_wire_shape("pagination", support::wire_fixtures::pagination())?;
+    Ok(())
 }
 
 #[test]
-fn anime_detail_matches() {
-    assert_wire_shape("anime_detail", support::wire_fixtures::anime_detail());
+fn anime_detail_matches() -> Result<(), Box<dyn std::error::Error>> {
+    assert_wire_shape("anime_detail", support::wire_fixtures::anime_detail())?;
+    Ok(())
 }
 
 #[test]
-fn anime_full_matches() {
-    assert_wire_shape("anime_full", support::wire_fixtures::anime_full());
+fn anime_full_matches() -> Result<(), Box<dyn std::error::Error>> {
+    assert_wire_shape("anime_full", support::wire_fixtures::anime_full())?;
+    Ok(())
 }
 
 #[test]
-fn anime2_detail_matches() {
-    assert_wire_shape("anime2_detail", support::wire_fixtures::anime2_detail());
+fn anime2_detail_matches() -> Result<(), Box<dyn std::error::Error>> {
+    assert_wire_shape("anime2_detail", support::wire_fixtures::anime2_detail())?;
+    Ok(())
 }
 
 #[test]
-fn komik_detail_matches() {
-    assert_wire_shape("komik_detail", support::wire_fixtures::komik_detail());
+fn komik_detail_matches() -> Result<(), Box<dyn std::error::Error>> {
+    assert_wire_shape("komik_detail", support::wire_fixtures::komik_detail())?;
+    Ok(())
 }
 
 #[test]
-fn alq_detail_matches() {
-    assert_wire_shape("alq_detail", support::wire_fixtures::alq_detail());
+fn alq_detail_matches() -> Result<(), Box<dyn std::error::Error>> {
+    assert_wire_shape("alq_detail", support::wire_fixtures::alq_detail())?;
+    Ok(())
 }
 
 #[test]
-fn download_result_matches() {
-    assert_wire_shape("download_result", support::wire_fixtures::download_result());
+fn download_result_matches() -> Result<(), Box<dyn std::error::Error>> {
+    assert_wire_shape("download_result", support::wire_fixtures::download_result())?;
+    Ok(())
 }

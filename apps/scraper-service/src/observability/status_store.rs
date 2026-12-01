@@ -10,7 +10,7 @@
 //! # Why a write-behind loop instead of a write per request
 //!
 //! A Redis `HINCRBY` on every request would put a network round trip (and a
-//! pool checkout) on the hot path of a scraper whose whole job is being fast,
+//! connection acquisition) on the hot path of a scraper whose whole job is being fast,
 //! and it would serialise every worker on one key. Instead a background task
 //! snapshots the in-memory registry every [`FLUSH_INTERVAL`] and writes only
 //! what changed:
@@ -49,7 +49,7 @@ use redis::AsyncCommands;
 use tokio::sync::Mutex;
 use tracing::{debug, info, warn};
 
-use crate::core::redis_pool::get_redis_pool;
+use crate::core::redis_connection::get_redis_conn;
 use crate::observability::telemetry;
 
 /// How often the in-memory counters are pushed to Redis.
@@ -126,8 +126,7 @@ fn signature(
 /// Idempotent by construction: the values written are the current totals, not
 /// increments, so running this twice (or after a retry) cannot double-count.
 pub async fn flush_now() -> Result<usize, String> {
-    let pool = get_redis_pool().map_err(|e| e.clone())?;
-    let mut conn = pool.get().await.map_err(|e| e.to_string())?;
+    let mut conn = get_redis_conn().await?;
 
     let snapshot = telemetry::snapshot_all();
     let mut written = 0usize;
@@ -169,7 +168,7 @@ pub async fn flush_now() -> Result<usize, String> {
         // endpoints only the changed ones reach here, and a single command per
         // change keeps the failure blast radius to one row.
         let command = redis::Cmd::hset_multiple(&key, &fields);
-        let result: Result<(), _> = command.query_async(&mut *conn).await;
+        let result: Result<(), _> = command.query_async(&mut conn).await;
         if result.is_err() {
             // A broken connection must not poison the diff map: leave the
             // signature out so the next tick retries this row.
@@ -188,7 +187,7 @@ pub async fn flush_now() -> Result<usize, String> {
         ("environment", environment_label()),
     ];
     let command = redis::Cmd::hset_multiple(META_KEY, &meta);
-    let _: Result<(), _> = command.query_async(&mut *conn).await;
+    let _: Result<(), _> = command.query_async(&mut conn).await;
 
     Ok(written)
 }
@@ -201,17 +200,7 @@ pub async fn flush_now() -> Result<usize, String> {
 /// to label the dashboard honestly — collapsing both into an empty map made a
 /// dead Redis look persisted.
 pub async fn load_endpoints() -> Option<HashMap<String, PersistedEndpoint>> {
-    let pool = get_redis_pool().ok()?;
-    // `pool.get()` opens the connection, and against a Redis that accepts TCP but
-    // never replies it waits indefinitely — a pool `wait_timeout` only bounds
-    // queueing for a *pooled* connection, not the initial handshake. Hydration
-    // runs before the listener binds, so an unbounded wait here means the service
-    // never starts. Proven by the `a_silent_redis_cannot_hold_the_caller_forever`
-    // test, which fails without this timeout.
-    let mut conn = tokio::time::timeout(HYDRATE_TIMEOUT, pool.get())
-        .await
-        .ok()?
-        .ok()?;
+    let mut conn = get_redis_conn().await.ok()?;
 
     let mut cursor = 0u64;
     let pattern = format!("{ENDPOINT_PREFIX}*");
@@ -224,7 +213,7 @@ pub async fn load_endpoints() -> Option<HashMap<String, PersistedEndpoint>> {
             .arg(&pattern)
             .arg("COUNT")
             .arg(256)
-            .query_async(&mut *conn)
+            .query_async(&mut conn)
             .await;
         let Ok((next, keys)) = page else {
             warn!("status store: SCAN failed, falling back to in-process counters");
@@ -255,8 +244,7 @@ pub async fn load_endpoints() -> Option<HashMap<String, PersistedEndpoint>> {
 
 /// Read the persisted service metadata.
 pub async fn load_meta() -> Option<PersistedMeta> {
-    let pool = get_redis_pool().ok()?;
-    let mut conn = pool.get().await.ok()?;
+    let mut conn = get_redis_conn().await.ok()?;
     let hash: HashMap<String, String> = conn.hgetall(META_KEY).await.ok()?;
     if hash.is_empty() {
         return None;
@@ -308,7 +296,7 @@ const HYDRATE_TIMEOUT: Duration = Duration::from_secs(3);
 ///
 /// Runs during bootstrap, **before** the listener accepts traffic, so the very
 /// first dashboard render already shows lifetime numbers instead of zeroes.
-/// Bounded by [`HYDRATE_TIMEOUT`]: the counters are a nice-to-have, the listener
+/// Bounded by a three-second deadline: the counters are a nice-to-have, the listener
 /// is not. Safe to call when Redis is unreachable — it then restores nothing and
 /// the dashboard reports this process only.
 pub async fn hydrate() {
@@ -396,68 +384,6 @@ pub fn start(shutdown: mytheclipse::shutdown::ShutdownSignal) -> tokio::task::Jo
 
 #[cfg(test)]
 mod tests {
-    /// A listener that accepts connections and never replies, keeping every
-    /// accepted socket open. Dropping one would send FIN and unblock the client,
-    /// which would hide the bug this guards.
-    fn silent_redis() -> (std::net::SocketAddr, std::thread::JoinHandle<()>) {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind silent redis");
-        let addr = listener.local_addr().expect("addr");
-        let handle = std::thread::spawn(move || {
-            let mut held = Vec::new();
-            while let Ok((socket, _)) = listener.accept() {
-                held.push(socket);
-            }
-        });
-        (addr, handle)
-    }
-
-    /// `load_endpoints` must return rather than hang when Redis never answers.
-    ///
-    /// This is a regression guard for a real outage: hydration runs before the
-    /// listener binds, so an unbounded `pool.get()` against a wedged Redis means
-    /// the service never starts and the deploy's health check fails. The pool's
-    /// own `wait_timeout` does not cover the initial handshake — only queueing for
-    /// an already-pooled connection — which is what made this so easy to miss.
-    #[test]
-    fn hydration_gives_up_on_a_silent_redis() {
-        let (addr, _server) = silent_redis();
-
-        // Drive the real code path on a current-thread runtime so nothing else can
-        // mask the wait, and bound the whole thing so a regression fails the test
-        // instead of hanging CI.
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .expect("runtime");
-            // The global pool points at CONFIG, which the test cannot repoint, so
-            // reproduce the exact call it makes against the silent server.
-            let outcome = runtime.block_on(async {
-                let manager =
-                    deadpool_redis::Manager::new(format!("redis://{addr}")).expect("manager");
-                let pool = deadpool_redis::Pool::builder(manager)
-                    .max_size(4)
-                    .wait_timeout(Some(std::time::Duration::from_millis(200)))
-                    .runtime(deadpool_redis::Runtime::Tokio1)
-                    .build()
-                    .expect("pool");
-                tokio::time::timeout(super::HYDRATE_TIMEOUT, pool.get())
-                    .await
-                    .is_err()
-            });
-            let _ = tx.send(outcome);
-        });
-
-        let timed_out = rx
-            .recv_timeout(HYDRATE_TIMEOUT + std::time::Duration::from_secs(5))
-            .expect("the bounded wait must return instead of blocking forever");
-        assert!(
-            timed_out,
-            "a silent Redis should hit the hydration timeout, not succeed"
-        );
-    }
-
     use super::*;
 
     #[test]

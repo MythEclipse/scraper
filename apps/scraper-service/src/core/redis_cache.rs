@@ -1,24 +1,22 @@
-//! Redis caching helpers — typed wrapper over `mytheclipse_cache`.
+//! Typed JSON caching with a bounded in-memory L1 and a native Redis backend.
 //!
-//! The underlying byte-cache is `mytheclipse_cache::RedisCache` (which
-//! implements the library `Cache` trait). This module keeps the ergonomic
-//! typed JSON surface (`get`, `set_with_ttl`) plus the [`CachePort`] primitives
-//! while delegating the actual Redis commands to the library.
+//! Keeps the typed JSON surface (`get`, `set_with_ttl`) and the CachePort
+//! primitives independent of Redis connection management.
 
-use mytheclipse_cache::{Cache as CacheTrait, CacheError, MemoryCache};
+use mytheclipse_cache::{Cache as CacheTrait, MemoryCache};
 use serde::{Serialize, de::DeserializeOwned};
 use std::sync::LazyLock;
 use std::time::Duration;
 use tracing::debug;
+
+use super::redis_backend;
 
 /// Default cache TTL in seconds (5 minutes).
 pub const DEFAULT_CACHE_TTL: u64 = 300;
 
 /// In-process L1 in front of Redis.
 ///
-/// Every cached request used to pay a deadpool checkout plus a Redis round trip
-/// just to read bytes this process had already serialized moments earlier. The
-/// L1 turns a repeat hit into a `HashMap` probe under a shared lock.
+/// A repeat hit reads bytes from memory instead of making a Redis round trip.
 ///
 /// `with_max_entries` bounds memory: entries are evicted oldest-first past the
 /// cap, so a scrape of thousands of distinct slugs cannot grow the map without
@@ -49,22 +47,16 @@ async fn l1_invalidate(key: &str) {
     let _ = CacheTrait::invalidate(&*L1, key).await;
 }
 
-/// Typed JSON cache helper over the shared mytheclipse `RedisCache`.
+/// Typed JSON cache helper over the shared native Redis connection manager.
 ///
-/// The helper is stateless: every operation checks out a connection from the
-/// process-wide deadpool (see
-/// [`fresh_redis_cache`](super::mytheclipse::fresh_redis_cache)), so there is
-/// nothing to configure and nothing to hold on to.
+/// The helper is stateless: the byte backend obtains a multiplexed handle to
+/// the process-wide connection manager for every operation.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Cache;
 
 impl Cache {
     pub const fn new() -> Self {
         Self
-    }
-
-    async fn cache(&self) -> Result<mytheclipse_cache::RedisCache, CacheError> {
-        crate::core::mytheclipse_cache::fresh_redis_cache().await
     }
 
     pub async fn get<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
@@ -77,20 +69,13 @@ impl Cache {
             l1_invalidate(key).await;
         }
 
-        match self.cache().await {
-            Ok(cache) => match CacheTrait::get(&cache, key).await {
-                Ok(Some(bytes)) => {
-                    // Backfill L1. The remaining Redis TTL is unknown here, so
-                    // the capped TTL is the safe upper bound.
-                    l1_set(key, bytes.clone(), L1_TTL_CAP.as_secs()).await;
-                    serde_json::from_slice(&bytes).ok()
-                }
-                Ok(None) => None,
-                Err(e) => {
-                    debug!("Cache: get error for {}: {}", key, e);
-                    None
-                }
-            },
+        match redis_backend::get(key).await {
+            Ok(Some(bytes)) => {
+                // Backfill L1 with the existing capped TTL policy.
+                l1_set(key, bytes.clone(), L1_TTL_CAP.as_secs()).await;
+                serde_json::from_slice(&bytes).ok()
+            }
+            Ok(None) => None,
             Err(e) => {
                 debug!("Cache: unavailable for {}: {}", key, e);
                 None
@@ -123,8 +108,7 @@ impl Cache {
         // L1 first: it cannot fail, and it is what the next request will hit.
         l1_set(key, json.clone(), ttl_secs).await;
         let ttl = std::time::Duration::from_secs(ttl_secs);
-        let cache = self.cache().await.map_err(|e| e.to_string())?;
-        CacheTrait::set(&cache, key, json, Some(ttl))
+        redis_backend::set(key, json, Some(ttl))
             .await
             .map_err(|e| e.to_string())?;
         debug!("Cache: set key {} with TTL {}s", key, ttl_secs);
@@ -133,8 +117,7 @@ impl Cache {
 
     pub async fn delete(&self, key: &str) -> Result<(), String> {
         l1_invalidate(key).await;
-        let cache = self.cache().await.map_err(|e| e.to_string())?;
-        CacheTrait::invalidate(&cache, key)
+        redis_backend::invalidate(key)
             .await
             .map_err(|e| e.to_string())
     }
@@ -163,14 +146,7 @@ impl crate::core::cache::CachePort for Cache {
             }
         }
 
-        let cache = match self.cache().await {
-            Ok(cache) => cache,
-            Err(e) => {
-                debug!("Cache: unavailable for {}: {}", key, e);
-                return None;
-            }
-        };
-        match CacheTrait::get(&cache, key).await {
+        match redis_backend::get(key).await {
             Ok(Some(bytes)) => {
                 // Backfill L1 with the capped TTL, then hand the original
                 // buffer to the caller — no second copy for the common case.
@@ -187,9 +163,8 @@ impl crate::core::cache::CachePort for Cache {
 
     async fn set_cached(&self, key: &str, value: String, ttl_secs: u64) -> Result<(), String> {
         l1_set(key, value.clone().into_bytes(), ttl_secs).await;
-        let cache = self.cache().await.map_err(|e| e.to_string())?;
         let ttl = std::time::Duration::from_secs(ttl_secs);
-        CacheTrait::set(&cache, key, value.into_bytes(), Some(ttl))
+        redis_backend::set(key, value.into_bytes(), Some(ttl))
             .await
             .map_err(|e| e.to_string())?;
         debug!("Cache: set key {} with TTL {}s", key, ttl_secs);

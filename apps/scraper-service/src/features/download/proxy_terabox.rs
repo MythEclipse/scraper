@@ -45,7 +45,7 @@ pub async fn handler(
     // cookies) — but we only want the final CDN stream URL. The resolver
     // already streams; simplest reliable path is to just proxy the resolver's
     // response body as-is.
-    let client = crate::core::http_client::http_client();
+    let client = crate::core::http_client::http_client()?;
 
     let resp = client
         .client()

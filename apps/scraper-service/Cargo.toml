@@ -4,37 +4,37 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Scraping service domain library (Axum + SeaORM clean architecture)"
+description = "Scraping service library (Axum + SeaORM endpoint plugins)"
 repository = "https://github.com/MythEclipse/ultimate-asepharyana.tech"
 
 # Dependensi yang dibutuhkan saat aplikasi berjalan
 [dependencies]
 # Mytheclipse crates (https://github.com/MythEclipse/mytheclipse-crates), all
 # consumed from crates.io so the scraper tracks released versions:
-# core/cache/event/queue/tracing 5.1. Config loading is local (src/config) —
+# core/cache/event/queue/tracing 5.1.1. Config loading is local (src/config) —
 # mytheclipse-config is retired, so `toml` + serde_json do the file/env merge
 # instead of reviving that crate.
-mytheclipse = { version = "5.1", features = ["full"] }
-mytheclipse-cache = { version = "5.1", features = ["l2-redis", "cache-aside"] }
-mytheclipse-event = { version = "5.1", features = ["typed"] }
-mytheclipse-queue = { version = "5.1", features = ["in-memory"] }
-mytheclipse-tracing = { version = "5.1", features = ["env"] }
-toml = "1.2"
+mytheclipse = { version = "5.1.1", features = ["full"] }
+mytheclipse-cache = { version = "5.1.1", features = ["cache-aside"] }
+mytheclipse-event = { version = "5.1.1", features = ["typed"] }
+mytheclipse-queue = { version = "5.1.1", features = ["in-memory"] }
+mytheclipse-tracing = { version = "5.1.1", features = ["env"] }
+toml = "1.2.3"
 
-axum = { version = "0.8.8", features = ["ws", "multipart", "macros"] }
-tokio = { version = "1.49.0", features = ["full"] }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-dotenvy = "0.15"
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-anyhow = "1.0"
+axum = { version = "0.8.9", features = ["multipart", "macros"] }
+tokio = { version = "1.54.1", features = ["full"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+dotenvy = "0.15.7"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+anyhow = "1.0.105"
 # sqlx removed - SeaORM uses it internally via sqlx-postgres feature
 sea-orm = { version = "2.0.4", features = ["sqlx-postgres", "runtime-tokio-rustls", "macros", "with-chrono", "with-uuid"] }
-uuid = { version = "1.10.0", features = ["v4", "serde"] }
-chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+chrono = { version = "0.4.45", features = ["serde"] }
 
-futures = "0.3"
+futures = "0.3.34"
 # gzip/brotli/deflate: let reqwest negotiate and decode `Content-Encoding`
 # transparently. Without them every upstream page travels uncompressed (the
 # scraper sent no Accept-Encoding), and the one gzip path it did handle had to
@@ -50,49 +50,43 @@ reqwest = { version = "0.13.5", features = [
     "brotli",
     "deflate",
 ] }
-http = "1.4.0"
-regex = "1.12.2"
+http = "1.5.0"
+regex = "1.13.2"
 
-urlencoding = "2.1"
-url = "2.5.8"
-base64 = "0.23"
-cipher = "0.5"
-aes = "0.9"
-cbc = "0.2"
-block-padding = "0.4"
-hex = "0.4"
-fastrand = "2.0"
+urlencoding = "2.1.3"
+url = "2.5.9"
+base64 = "0.23.1"
+cipher = "0.5.2"
+aes = "0.9.4"
+cbc = "0.2.1"
+block-padding = "0.4.2"
+hex = "0.4.3"
+fastrand = "2.5.0"
 
 tower-http = { version = "0.7.1", features = ["fs", "cors", "compression-gzip", "compression-br", "compression-zstd"] }
-dashmap = "6.1"
-# Pinned to 0.22: deadpool-redis 0.23 moved to the redis 1.x client, while
-# mytheclipse-cache 5.1 (whose RedisCache this pool feeds) is built against
-# redis 0.32. Two redis versions in one graph means the `MultiplexedConnection`
-# taken from the pool is a different type from the one RedisCache accepts, so
-# the bridge stops compiling. Keep both on redis 0.32.
-deadpool-redis = { version = "0.23.1", features = ["serde"] }
-rayon = "1.12"
+dashmap = "6.2.1"
+rayon = "1.12.0"
 scraper = "0.29.0"
-flate2 = "1.1"
-redis = { version = "0.32.7", features = ["tokio-rustls-comp", "safe_iterators"] }
-thiserror = "2.0.18"
+flate2 = "1.1.11"
+redis = { version = "1.8.3", default-features = false, features = ["tokio-rustls-comp", "connection-manager"] }
+thiserror = "2.0.21"
 # Request validation: schema derives with #[zod(..)] field constraints.
-zod-rs = "1.1"
+zod-rs = "1.1.1"
 
-utoipa = { version = "6.0", features = ["axum_extras"] }
-utoipa-swagger-ui = { version = "10.0", features = ["axum"] }
+utoipa = { version = "6.0.0", features = ["axum_extras"] }
+utoipa-swagger-ui = { version = "10.0.2", features = ["axum"] }
 
 # OpenTelemetry metrics
-opentelemetry = { version = "0.33", features = ["metrics"] }
-opentelemetry_sdk = { version = "0.33", features = ["metrics", "rt-tokio"] }
-opentelemetry-otlp = { version = "0.33", features = ["metrics"] }
+opentelemetry = { version = "0.33.1", features = ["metrics"] }
+opentelemetry_sdk = { version = "0.33.1", features = ["metrics", "rt-tokio"] }
+opentelemetry-otlp = { version = "0.33.1", features = ["metrics"] }
 inventory = "0.3.25"
 
 [dev-dependencies]
 sea-orm = { version = "2.0.4", features = ["sqlx-postgres", "runtime-tokio-rustls", "macros", "with-chrono", "with-uuid", "mock"] }
 # Drives the real router in tests (`ServiceExt::oneshot`), so the status
 # dashboard is asserted end-to-end through its middleware, not just unit-tested.
-tower = { version = "0.5", features = ["util"] }
+tower = { version = "0.5.3", features = ["util"] }
 
 [lib]
 name = "scraper_service"

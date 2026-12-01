@@ -7,13 +7,13 @@ echo "🔍 Running pre-build lint checks..."
 
 # Format check
 echo "📝 Checking code formatting..."
-if ! cargo fmt -- --check; then
+if ! cargo fmt --all -- --check; then
     echo "❌ Code not formatted. Run: cargo fmt"
     exit 1
 fi
 
 # Clippy check with denials
 echo "🔧 Running clippy..."
-cargo clippy --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
 echo "✅ All lint checks passed!"

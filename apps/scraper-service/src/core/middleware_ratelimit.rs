@@ -1,7 +1,7 @@
 //! Rate limiting middleware — backed by `mytheclipse::RateLimiter`.
 //!
 //! The limiter is a token bucket from the mytheclipse core crate. The
-//! middleware keeps the same axum shape (State<Arc<RateLimiter>>) and
+//! middleware keeps the same axum shape (`State<Arc<RateLimiter>>`) and
 //! `check()` semantics, but delegates token accounting to the library.
 
 use axum::{

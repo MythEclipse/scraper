@@ -27,8 +27,9 @@ pub(crate) async fn fetch_snapsave(url: &str) -> Result<DownloadResult, Scraping
     let valid_fb = regex::Regex::new(&format!(r"https?://{}(?:/|$)", fb_host))
         .map(|re| re.is_match(url))
         .unwrap_or(false);
-    let valid_ig =
-        url.contains("instagram.com") || url.contains("threads.net") || INSTAGRAM_URL.is_match(url);
+    let valid_ig = url.contains("instagram.com")
+        || url.contains("threads.net")
+        || INSTAGRAM_URL.get()?.is_match(url);
 
     if !valid_fb && !valid_ig {
         return Ok(DownloadResult::error(
@@ -45,12 +46,11 @@ pub(crate) async fn fetch_snapsave(url: &str) -> Result<DownloadResult, Scraping
     //    progressive URLs with REAL title/format metadata and only the working
     //    scales (sd + hd, no junk). Also handles /reel, /watch, /videos,
     //    story.php, video.php, fb.watch URL shapes.
-    if let Ok(yt) = run_ytdlp_json(url, &["-f", "bestvideo+bestaudio/best"]).await {
-        if let Some(res) = ytdlp_to_download_result(&yt) {
-            if !res.media.is_empty() {
-                return Ok(res);
-            }
-        }
+    if let Ok(yt) = run_ytdlp_json(url, &["-f", "bestvideo+bestaudio/best"]).await
+        && let Some(res) = ytdlp_to_download_result(&yt)
+        && !res.media.is_empty()
+    {
+        return Ok(res);
     }
 
     // 2) downr.org all-in-one (same provider as Shirokami's /fbdl)

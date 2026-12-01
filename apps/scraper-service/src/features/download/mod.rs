@@ -13,7 +13,7 @@ pub mod use_cases;
 pub mod wiring;
 
 pub mod detect_platform;
-mod download;
+mod download_all_in_one;
 mod download_bilibili;
 mod download_dailymotion;
 mod download_danbooru;
