@@ -21,7 +21,7 @@ pre-commit:
     clippy:
       # Check the same workspace, features, and warning policy as CI.
       glob: "*.rs"
-      run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      run: cargo clippy --all-targets --all-features --locked -- -D warnings
 
 pre-push:
   commands:

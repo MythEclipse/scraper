@@ -14,6 +14,6 @@ fi
 
 # Clippy check with denials
 echo "🔧 Running clippy..."
-cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo clippy --all-targets --all-features --locked -- -D warnings
 
 echo "✅ All lint checks passed!"

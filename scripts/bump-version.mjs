@@ -84,7 +84,7 @@ function pendingFiles(base, branch) {
 }
 
 /**
- * The version in the workspace `[workspace.package]` block.
+ * The version in the root `[package]` block.
  *
  * Read with a regex rather than a TOML parser: this script runs from a git hook
  * on machines that may have no Node dependencies installed, and the field is a
@@ -92,10 +92,10 @@ function pendingFiles(base, branch) {
  */
 function readWorkspaceVersion() {
 	const toml = readFileSync(resolve(projectRoot, "Cargo.toml"), "utf8");
-	const block = toml.split("[workspace.package]")[1];
-	if (!block) throw new Error("Cargo.toml has no [workspace.package] section");
+	const block = toml.split("[package]")[1];
+	if (!block) throw new Error("Cargo.toml has no [package] section");
 	const match = /^version\s*=\s*"([^"]+)"/m.exec(block);
-	if (!match) throw new Error("Cargo.toml has no version in [workspace.package]");
+	if (!match) throw new Error("Cargo.toml has no version in [package]");
 	return match[1];
 }
 
@@ -135,10 +135,8 @@ function writeVersion(file, version) {
 		pkg.version = version;
 		next = `${JSON.stringify(pkg, null, 2)}\n`;
 	} else {
-		// Only the [workspace.package] version is rewritten. Member crates inherit
-		// it through `version.workspace = true`, so editing them would either
-		// duplicate the number or break the inheritance.
-		const block = original.split("[workspace.package]")[1];
+		// Only the root [package] version is rewritten.
+		const block = original.split("[package]")[1];
 		if (!block) return false;
 		const pattern = /(^version\s*=\s*")([^"]+)(")/m;
 		const match = pattern.exec(block);

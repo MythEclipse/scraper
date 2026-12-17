@@ -194,6 +194,10 @@ if [ -n "$ARTIFACT_DIR" ] && [ -x "${ARTIFACT_DIR}/scraper" ]; then
   [ -f "${ARTIFACT_DIR}/scrape_media.py" ] \
     || die "CI artifact is missing scrape_media.py"
   as_root cp -f "${ARTIFACT_DIR}/scrape_media.py" "${RELEASE_DIR}/scrape_media.py"
+  if [ -d "${ARTIFACT_DIR}/resources" ]; then
+    as_root rm -rf "${RELEASE_DIR}/resources"
+    as_root cp -r "${ARTIFACT_DIR}/resources" "${RELEASE_DIR}/resources"
+  fi
   BIN_SRC="${RELEASE_DIR}/scraper"
   SCRIPT_SRC="${RELEASE_DIR}/scrape_media.py"
   PAYLOAD_ONLY=1
@@ -246,6 +250,10 @@ else
   fi
   [ -x "${RELEASE_DIR}/target/release/scraper" ] || die "cargo build produced no release binary"
   BIN_SRC="${RELEASE_DIR}/target/release/scraper"
+  if [ -d "${RELEASE_DIR}/resources" ]; then
+    as_root rm -rf "${RELEASE_DIR}/resources"
+    as_root cp -r "${RELEASE_DIR}/resources" "${RELEASE_DIR}/resources"
+  fi
   log "binary: $(stat -c '%s bytes' "$BIN_SRC")"
 
   # scrape_media.py ships next to the binary: run_playwright_scraper() looks there
@@ -301,6 +309,10 @@ as_root chmod 0555 "${LAUNCHER_DIR}/.scraper.new"
 as_root mv -f "${LAUNCHER_DIR}/.scraper.new" "${LAUNCHER_DIR}/scraper"
 as_root cp -f "$SCRIPT_SRC" "${LAUNCHER_DIR}/scrape_media.py"
 as_root chmod 0555 "${LAUNCHER_DIR}/scrape_media.py"
+if [ -d "${RELEASE_DIR}/resources" ]; then
+  as_root rm -rf "${LAUNCHER_DIR}/resources"
+  as_root cp -r "${RELEASE_DIR}/resources" "${LAUNCHER_DIR}/resources"
+fi
 ACTIVATED=1
 log "installed ${LAUNCHER_DIR}/scraper + scrape_media.py from $(basename "$RELEASE_DIR")"
 
