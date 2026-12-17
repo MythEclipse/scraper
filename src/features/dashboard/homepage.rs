@@ -2,6 +2,11 @@
 //!
 //! `GET /` renders the snapshot built by [`super::snapshot`] as a server-rendered
 //! page; the page's own script then polls `GET /api/status` to stay live.
+//!
+//! Layout: a full-bleed "mission control" view. An ambient canvas drifts behind
+//! the content, the masthead carries the verdict and a floating metric cluster
+//! (no cards), a full-width traffic band draws the 60-second series, and the
+//! endpoint monitor is a borderless ledger grouped by tag.
 
 use axum::http::header;
 use axum::response::{Html, IntoResponse};
@@ -66,14 +71,16 @@ fn fmt_percent(fraction: f64) -> String {
 fn render_page(snapshot: &StatusResponse) -> String {
     let mut html = String::with_capacity(96 * 1024);
     html.push_str(PAGE_HEAD);
-    html.push_str(&render_hero(snapshot));
-    html.push_str(&render_cards(snapshot));
-    html.push_str(&render_monitor(snapshot));
+    html.push_str(&render_mast(snapshot));
+    html.push_str(&render_tape(snapshot));
+    html.push_str(&render_ledger(snapshot));
     html.push_str(PAGE_FOOT);
     html
 }
 
-fn render_hero(snapshot: &StatusResponse) -> String {
+/// The masthead: the verdict on the left, a floating metric cluster on the
+/// right. No boxes — typography and hairlines carry the hierarchy.
+fn render_mast(snapshot: &StatusResponse) -> String {
     let overall = health_class(snapshot.overall);
     let status_text = match snapshot.overall {
         Health::Ok => "All endpoints healthy",
@@ -84,66 +91,70 @@ fn render_hero(snapshot: &StatusResponse) -> String {
     };
     let env = escape_html(&snapshot.service.environment);
     let version = escape_html(&snapshot.service.version);
-    // Computed once: `spark_paths` walks the whole series.
-    let (spark_line, spark_area) = spark_paths(&snapshot.throughput);
+    let stats = &snapshot.stats;
+    let counts = &snapshot.counts;
+    let err_detail = format!(
+        "{} ok · {} 4xx · {} 5xx",
+        stats.ok, stats.client_errors, stats.server_errors
+    );
+    let ep_detail = if counts.warn + counts.error + counts.stale == 0 {
+        format!(
+            "{} ok · {} idle · of {} documented",
+            counts.ok, counts.idle, snapshot.service.documented_operations
+        )
+    } else {
+        format!(
+            "of {} documented · {} ok · {} warn · {} error · {} stale · {} idle",
+            snapshot.service.documented_operations,
+            counts.ok,
+            counts.warn,
+            counts.error,
+            counts.stale,
+            counts.idle
+        )
+    };
 
     format!(
-        r#"<header class="hero">
-  <div class="hero-top">
-    <div class="brand">
-      <span class="logo">S</span>
-      <div>
-        <h1>Scraper API</h1>
-        <p class="tagline">Scraping &amp; media download service — one API for anime, comics, social media, and utilities.</p>
-      </div>
+        r##"<header class="masthead">
+  <div class="mast-copy">
+    <p class="kicker">Scraper API <span>·</span> v{version} <span>·</span> {env}</p>
+    <h1>Every endpoint,<br />one live pulse.</h1>
+    <p class="tagline">Anime, comics, social media, media downloads, and everyday utilities — scraped behind one API and monitored here, endpoint by endpoint.</p>
+    <div class="verdict overall-{overall}" id="overall"><span class="pulse" aria-hidden="true"></span><span id="overall-text">{status_text}</span></div>
+  </div>
+  <div class="cluster" aria-label="Service metrics">
+    <div class="m">
+      <span class="m-label">Total requests</span>
+      <b class="m-value" id="stat-total">{total}</b>
+      <span class="m-note">lifetime</span>
     </div>
-    <div class="overall overall-{overall}" id="overall">
-      <span class="dot"></span>
-      <span id="overall-text">{status_text}</span>
+    <div class="m">
+      <span class="m-label">Requests / min</span>
+      <b class="m-value" id="stat-rpm">{rpm}</b>
+      <span class="m-note">last 60 seconds</span>
+    </div>
+    <div class="m">
+      <span class="m-label">In flight</span>
+      <b class="m-value" id="stat-inflight">{inflight}</b>
+      <span class="m-note">being handled</span>
+    </div>
+    <div class="m">
+      <span class="m-label">Error rate</span>
+      <b class="m-value" id="stat-errors">{errors}</b>
+      <span class="m-note" id="stat-error-detail">{err_detail}</span>
+    </div>
+    <div class="m">
+      <span class="m-label">Monitored endpoints</span>
+      <b class="m-value" id="stat-endpoints">{endpoints}</b>
+      <span class="m-note" id="stat-endpoint-detail">{ep_detail}</span>
     </div>
   </div>
-  <div class="meta">
-    <span class="chip">v{version}</span>
-    <span class="chip">{env}</span>
-    <span class="chip">uptime <b id="uptime">{uptime}</b></span>
-    <span class="chip">{ops} documented endpoints</span>
-    <span class="chip">stats <b id="persistence">{persistence_label}</b></span>
-    <span class="chip chip-live">live · <b id="updated">just now</b></span>
-  </div>
-  <div class="pulse-panel">
-    <div class="pulse-head">
-      <span class="pulse-title">Traffic, last 60 seconds</span>
-      <span class="pulse-now"><b id="pulse-peak">{peak}</b> peak/s · <b id="pulse-total">{pulse_total}</b> total</span>
-    </div>
-    <svg id="spark" viewBox="0 0 600 56" preserveAspectRatio="none" role="img"
-         aria-label="Per-second traffic chart for the last 60 seconds">
-      <defs>
-        <linearGradient id="sparkGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color='#5aa2ff' stop-opacity=".38" />
-          <stop offset="100%" stop-color='#5aa2ff' stop-opacity="0" />
-        </linearGradient>
-      </defs>
-      <path class="spark-area" id="spark-area" d="{spark_area}" />
-      <path class="spark-line" id="spark-line" d="{spark_line}" />
-    </svg>
-  </div>
-  <nav class="links">
-    <a href="/docs">Swagger UI</a>
-    <a href="/api-docs/openapi.json">OpenAPI JSON</a>
-    <a href="/api/status">Status JSON</a>
-    <a href="/health">Health</a>
-  </nav>
-</header>"#,
-        uptime = fmt_duration(snapshot.service.uptime_secs),
-        ops = snapshot.service.documented_operations,
-        persistence_label = persistence_label(snapshot.persistence),
-        peak = snapshot
-            .throughput
-            .iter()
-            .map(|p| p.requests)
-            .max()
-            .unwrap_or(0),
-        pulse_total = snapshot.throughput.iter().map(|p| p.requests).sum::<u64>(),
+</header>"##,
+        total = stats.requests_total,
+        rpm = stats.requests_last_minute,
+        inflight = stats.in_flight,
+        errors = fmt_percent(stats.error_rate),
+        endpoints = counts.total,
     )
 }
 
@@ -158,80 +169,66 @@ fn persistence_label(persistence: &str) -> &'static str {
     }
 }
 
-fn render_cards(snapshot: &StatusResponse) -> String {
-    let stats = &snapshot.stats;
-    let counts = &snapshot.counts;
-    // Pre-formatted so the markup below stays a single `format!` call with no
-    // nested `format!` arguments.
-    let err_detail = format!(
-        "{} ok · {} 4xx · {} 5xx",
-        stats.ok, stats.client_errors, stats.server_errors
-    );
-    let ep_detail = format!(
-        "{} ok · {} warn · {} error · {} stale · {} idle",
-        counts.ok, counts.warn, counts.error, counts.stale, counts.idle
-    );
+/// The full-bleed traffic band: a 60-second time series drawn edge to edge,
+/// with the deployment facts and API links on a single hairline footer.
+fn render_tape(snapshot: &StatusResponse) -> String {
+    let (spark_line, spark_area) = spark_paths(&snapshot.throughput);
+    let peak = snapshot
+        .throughput
+        .iter()
+        .map(|p| p.requests)
+        .max()
+        .unwrap_or(0);
+    let pulse_total = snapshot.throughput.iter().map(|p| p.requests).sum::<u64>();
+
     format!(
-        r#"<section class="cards">
-  <article class="card" style="--card-accent: var(--accent)">
-    <div class="card-head">
-      <span class="card-label">Total requests</span>
-      <span class="card-icon" aria-hidden="true">Σ</span>
-    </div>
-    <strong class="card-value" id="stat-total">{total}</strong>
-    <span class="card-note">since process start</span>
-  </article>
-  <article class="card" style="--card-accent: var(--accent-2)">
-    <div class="card-head">
-      <span class="card-label">Requests / minute</span>
-      <span class="card-icon" aria-hidden="true">⟳</span>
-    </div>
-    <strong class="card-value" id="stat-rpm">{rpm}</strong>
-    <span class="card-note">last 60 seconds</span>
-  </article>
-  <article class="card" style="--card-accent: var(--ok)">
-    <div class="card-head">
-      <span class="card-label">In flight</span>
-      <span class="card-icon" aria-hidden="true">◉</span>
-    </div>
-    <strong class="card-value" id="stat-inflight">{inflight}</strong>
-    <span class="card-note">requests being handled</span>
-  </article>
-  <article class="card" style="--card-accent: var(--error)">
-    <div class="card-head">
-      <span class="card-label">Error rate</span>
-      <span class="card-icon" aria-hidden="true">!</span>
-    </div>
-    <strong class="card-value" id="stat-errors">{errors}</strong>
-    <span class="card-note" id="stat-error-detail">{err_detail}</span>
-  </article>
-  <article class="card" style="--card-accent: var(--warn)">
-    <div class="card-head">
-      <span class="card-label">Endpoints monitored</span>
-      <span class="card-icon" aria-hidden="true">⌗</span>
-    </div>
-    <strong class="card-value" id="stat-endpoints">{endpoints}</strong>
-    <span class="card-note" id="stat-endpoint-detail">{ep_detail}</span>
-  </article>
-</section>"#,
-        total = stats.requests_total,
-        rpm = stats.requests_last_minute,
-        inflight = stats.in_flight,
-        errors = fmt_percent(stats.error_rate),
-        err_detail = err_detail,
-        endpoints = counts.total,
-        ep_detail = ep_detail,
+        r##"<section class="tape" aria-label="Traffic in the last 60 seconds">
+  <div class="tape-head">
+    <span class="tape-title">Traffic — last 60 seconds</span>
+    <span class="tape-stat">peak <b id="pulse-peak">{peak}</b>/s <span class="sep">·</span> <b id="pulse-total">{pulse_total}</b> total</span>
+  </div>
+  <svg id="spark" viewBox="0 0 600 56" preserveAspectRatio="none" role="img"
+       aria-label="Per-second request traffic over the last 60 seconds">
+    <defs>
+      <linearGradient id="sparkGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#3fe0c4" stop-opacity=".32" />
+        <stop offset="100%" stop-color="#3fe0c4" stop-opacity="0" />
+      </linearGradient>
+    </defs>
+    <path class="spark-area" id="spark-area" d="{spark_area}" />
+    <path class="spark-line" id="spark-line" d="{spark_line}" />
+  </svg>
+  <div class="tape-axis" aria-hidden="true"><span>-60s</span><span>-45s</span><span>-30s</span><span>-15s</span><span>now</span></div>
+  <div class="tape-foot">
+    <span class="fact">uptime <b id="uptime">{uptime}</b></span>
+    <span class="fact">{ops} documented endpoints</span>
+    <span class="fact">stats <b id="persistence">{persistence_label}</b></span>
+    <span class="fact fact-live">live <b id="updated">just now</b></span>
+    <nav class="links" aria-label="API links">
+      <a href="/docs">Swagger UI</a>
+      <a href="/api-docs/openapi.json">OpenAPI JSON</a>
+      <a href="/api/status">Status JSON</a>
+      <a href="/health">Health</a>
+    </nav>
+  </div>
+</section>"##,
+        uptime = fmt_duration(snapshot.service.uptime_secs),
+        ops = snapshot.service.documented_operations,
+        persistence_label = persistence_label(snapshot.persistence),
     )
 }
 
-fn render_monitor(snapshot: &StatusResponse) -> String {
+/// The endpoint ledger: a borderless list of every documented operation,
+/// grouped by tag. The only chrome is a hairline between rows and the health
+/// colour on the left edge.
+fn render_ledger(snapshot: &StatusResponse) -> String {
     let mut html = String::with_capacity(64 * 1024);
     html.push_str(
-        r#"<section class="monitor">
-  <div class="monitor-head">
+        r##"<section class="ledger">
+  <div class="ledger-head">
     <div>
       <h2>Monitor per endpoint</h2>
-      <p class="section-note">Health is derived from the last response and the 5xx ratio since process start.</p>
+      <p class="section-note">Health follows the latest call; a stale verdict means the last observation is too old to judge.</p>
     </div>
     <div class="controls">
       <input id="search" type="search" placeholder="Search path or endpoint name…" autocomplete="off" />
@@ -244,25 +241,25 @@ fn render_monitor(snapshot: &StatusResponse) -> String {
       </div>
     </div>
   </div>
-"#,
+"##,
     );
 
     // Rendered hidden when traffic already exists; the poller toggles it, so a
     // service that goes quiet does not keep a stale "no traffic yet" claim.
     html.push_str(&format!(
-        r#"  <p class="cold-start" id="cold-start"{}>No requests recorded since process start — every endpoint shows <b>idle</b> until it is called.</p>
-"#,
+        r##"  <p class="cold-start" id="cold-start"{}>No requests recorded since process start — every endpoint shows <b>idle</b> until it is called.</p>
+"##,
         if snapshot.cold_start { "" } else { " hidden" }
     ));
 
     for group in &snapshot.groups {
         html.push_str(&format!(
-            r#"  <details class="group" open data-tag="{tag}">
+            r##"  <details class="group" open data-tag="{tag}">
     <summary>
       <span class="group-name">{tag}</span>
       <span class="group-desc">{desc}</span>
       <span class="group-badges" data-group-badges="{tag}">{badges}</span>
-      <span class="group-count" data-group-count="{tag}">{n} endpoint</span>
+      <span class="group-count" data-group-count="{tag}">{n} {noun}</span>
     </summary>
     <div class="table-wrap">
       <table>
@@ -273,16 +270,21 @@ fn render_monitor(snapshot: &StatusResponse) -> String {
             <th class="col-path">Path</th>
             <th class="col-num">Request</th>
             <th class="col-num">Error</th>
-            <th class="col-num">Avg</th>
-            <th class="col-num">Max</th>
+            <th class="col-num">Avg ms</th>
+            <th class="col-num">Max ms</th>
             <th class="col-num">Last</th>
           </tr>
         </thead>
         <tbody data-tbody="{tag}">
-"#,
+"##,
             tag = escape_html(&group.tag),
             desc = escape_html(&group.description),
             n = group.endpoints.len(),
+            noun = if group.endpoints.len() == 1 {
+                "endpoint"
+            } else {
+                "endpoints"
+            },
             badges = group_badges(&group.endpoints),
         ));
         for endpoint in &group.endpoints {
@@ -353,7 +355,7 @@ fn latency_cell(value_ms: f64, max_ms: f64) -> String {
         "lat-bar"
     };
     format!(
-        r#"<span class="lat"><span class="{class}" style="width:{width:.0}px"></span>{value_ms:.1}ms</span>"#
+        r##"<span class="lat"><span class="{class}" style="width:{width:.0}px"></span>{value_ms:.1}ms</span>"##
     )
 }
 
@@ -377,7 +379,7 @@ fn group_badges(endpoints: &[EndpointView]) -> String {
     for (count, class) in [(error, "error"), (warn, "warn"), (stale, "stale")] {
         if count > 0 {
             out.push_str(&format!(
-                r#"<span class="gbadge gbadge-{class}">{count}</span>"#
+                r##"<span class="gbadge gbadge-{class}">{count}</span>"##
             ));
         }
     }
@@ -413,7 +415,7 @@ fn render_row(endpoint: &EndpointView) -> String {
     };
 
     format!(
-        r#"          <tr data-key="{key}" data-health="{class}">
+        r##"          <tr data-key="{key}" data-health="{class}">
             <td><span class="pill pill-{class}"><span class="dot"></span>{label}</span></td>
             <td><span class="method">{method}</span></td>
             <td class="path-cell">
@@ -426,7 +428,7 @@ fn render_row(endpoint: &EndpointView) -> String {
             <td class="num" data-field="max">{max}</td>
             <td class="num" data-field="last">{last}</td>
           </tr>
-"#,
+"##,
         key = escape_html(&endpoint.key),
         method = escape_html(&endpoint.method),
         path = escape_html(&endpoint.path),
@@ -441,184 +443,189 @@ fn render_row(endpoint: &EndpointView) -> String {
 // Static assets
 // ============================================================================
 
-const PAGE_HEAD: &str = r#"<!doctype html>
+const PAGE_HEAD: &str = r##"<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta name="color-scheme" content="dark light" />
+<meta name="color-scheme" content="dark" />
 <meta name="description" content="Scraper API — public statistics and per-endpoint status monitor." />
-<title>Scraper API — Status &amp; Statistics</title>
+<title>Scraper API — Live status</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 <link rel="icon" href="/favicon.ico" sizes="any" />
 <style>
 :root {
-  --bg: #070b11;
-  --bg-glow: #12233a;
-  --panel: #0f1620;
-  --panel-2: #0b121a;
-  --panel-3: #141d29;
-  --border: #1d2836;
-  --border-soft: #16202c;
-  --text: #e8eff8;
-  --muted: #8494a8;
-  --faint: #5c6b7d;
-  --accent: #5aa2ff;
-  --accent-2: #8b5cf6;
-  --ok: #34d399;
-  --warn: #fbbf24;
-  --error: #fb7185;
-  --idle: #55647a;
-  --stale: #a78bfa;
-  --radius: 14px;
-  --radius-sm: 10px;
+  --void: #04070b;
+  --ink: #e9f3f4;
+  --muted: #8fa4ab;
+  --faint: #6c8189;
+  --method: #8ecdff;
+  --line: rgba(120, 170, 180, .14);
+  --line-soft: rgba(120, 170, 180, .07);
+  --line-strong: rgba(120, 190, 200, .3);
+  --signal: #3fe0c4;
+  --signal-2: #ffb454;
+  --ok: #3fe0c4;
+  --warn: #ffb454;
+  --error: #ff6b7a;
+  --idle: #5b6d74;
+  --stale: #b79cff;
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px -12px rgba(0,0,0,.6);
+  --sans: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --pad: clamp(16px, 4vw, 56px);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 html { scroll-behavior: smooth; }
 body {
-  background:
-    radial-gradient(900px 520px at 12% -8%, rgba(90,162,255,.13) 0%, transparent 62%),
-    radial-gradient(760px 460px at 88% 2%, rgba(139,92,246,.10) 0%, transparent 60%),
-    var(--bg);
-  color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+  background: var(--void);
+  color: var(--ink);
+  font-family: var(--sans);
   line-height: 1.55;
   min-height: 100vh;
-  padding: 28px clamp(14px, 4vw, 44px) 56px;
+  padding-bottom: 40px;
+  overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
 }
-a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; }
-.wrap, header.hero, section.cards, section.monitor, footer { max-width: 1240px; margin-inline: auto; }
-
-/* ── hero ─────────────────────────────────────────────────────────── */
-.hero {
-  position: relative; margin-bottom: 22px; padding: 22px 24px;
-  border: 1px solid var(--border); border-radius: 18px;
+/* Full-bleed ambient field + vignette: content floats directly on it. */
+#field { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -2; pointer-events: none; }
+body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background:
-    linear-gradient(135deg, rgba(90,162,255,.07) 0%, transparent 45%),
-    linear-gradient(180deg, var(--panel) 0%, var(--panel-2) 100%);
-  box-shadow: var(--shadow); overflow: hidden;
+    radial-gradient(1100px 640px at 78% -12%, rgba(63, 224, 196, .07), transparent 60%),
+    radial-gradient(900px 520px at 4% 108%, rgba(255, 180, 84, .045), transparent 60%),
+    linear-gradient(180deg, transparent 62%, rgba(4, 7, 11, .92));
 }
-/* A hairline of accent along the top edge: cheap, and it stops the panel
-   from reading as a plain rectangle. */
-.hero::before {
-  content: ""; position: absolute; inset: 0 0 auto 0; height: 1px;
-  background: linear-gradient(90deg, transparent, var(--accent), var(--accent-2), transparent);
-  opacity: .7;
-}
-.hero-top { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; justify-content: space-between; }
-.brand { display: flex; gap: 15px; align-items: center; }
-.logo {
-  width: 50px; height: 50px; border-radius: 15px; flex: 0 0 auto;
-  display: grid; place-items: center; font-weight: 800; font-size: 23px;
-  background: linear-gradient(140deg, #5aa2ff, #8b5cf6);
-  color: #fff; box-shadow: 0 10px 28px -8px rgba(90,162,255,.6);
-}
-h1 { margin: 0; font-size: clamp(23px, 2.6vw, 29px); letter-spacing: -.025em; font-weight: 700; }
-.tagline { margin: 3px 0 0; color: var(--muted); font-size: 13.5px; max-width: 62ch; }
-.overall {
-  display: inline-flex; align-items: center; gap: 9px;
-  padding: 9px 15px; border-radius: 999px; font-weight: 600; font-size: 13.5px;
-  border: 1px solid var(--border); background: var(--panel-2);
-  white-space: nowrap;
-}
-.overall .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
-.overall-ok { color: var(--ok); border-color: rgba(52,211,153,.35); background: rgba(52,211,153,.08); }
-.overall-warn { color: var(--warn); border-color: rgba(251,191,36,.35); background: rgba(251,191,36,.08); }
-.overall-error { color: var(--error); border-color: rgba(251,113,133,.4); background: rgba(251,113,133,.09); }
-.overall-idle { color: var(--muted); }
-.overall-stale { color: var(--stale); border-color: rgba(167,139,250,.35); background: rgba(167,139,250,.08); }
-.overall-ok .dot, .overall-warn .dot, .overall-error .dot { animation: pulse 2s ease-in-out infinite; }
-@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
+a { color: var(--signal); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.masthead, .tape, .ledger, footer { padding-inline: var(--pad); }
+.masthead, .tape, .ledger, footer { max-width: 1320px; margin-inline: auto; }
 
-.meta { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 16px; }
-.chip {
-  font-size: 12px; color: var(--muted); background: rgba(20,29,41,.7);
-  border: 1px solid var(--border-soft); border-radius: 999px; padding: 4px 11px;
-  display: inline-flex; align-items: center; gap: 6px;
+/* ── masthead ─────────────────────────────────────────────────────── */
+.masthead {
+  padding-top: clamp(30px, 7vh, 78px);
+  display: flex; flex-direction: column; align-items: stretch; gap: 26px;
 }
-.chip b { color: var(--text); font-weight: 600; }
-.chip-live::before {
-  content: ""; width: 6px; height: 6px; border-radius: 50%;
-  background: var(--ok); box-shadow: 0 0 0 3px rgba(52,211,153,.16);
-  animation: pulse 2s ease-in-out infinite;
+.mast-copy { min-width: 0; }
+.kicker {
+  margin: 0; font-family: var(--mono); font-size: 11px; letter-spacing: .26em;
+  text-transform: uppercase; color: var(--muted);
 }
-.links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-.links a {
-  font-size: 12.5px; font-weight: 500; color: var(--muted);
-  border: 1px solid var(--border-soft); border-radius: 8px; padding: 6px 12px;
-  background: rgba(20,29,41,.5); transition: color .15s, border-color .15s, background .15s;
+.kicker span { color: var(--faint); }
+h1 {
+  margin: .3em 0 0; font-size: clamp(2.6rem, 7.6vw, 5.8rem); font-weight: 600;
+  letter-spacing: -.045em; line-height: .9; color: var(--ink);
 }
-.links a:hover { color: var(--text); border-color: var(--accent); background: rgba(90,162,255,.1); text-decoration: none; }
+.tagline {
+  margin: 18px 0 0; max-width: 48ch; color: var(--muted); font-size: 14px;
+}
+.verdict {
+  margin-top: 22px; display: inline-flex; align-items: center; gap: 10px;
+  font-size: 14px; font-weight: 600; letter-spacing: .005em; color: var(--muted);
+}
+.verdict .pulse { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.overall-ok { color: var(--ok); }
+.overall-warn { color: var(--warn); }
+.overall-error { color: var(--error); }
+.overall-idle { color: var(--idle); }
+.overall-stale { color: var(--stale); }
+.overall-ok .pulse, .overall-warn .pulse, .overall-error .pulse {
+  box-shadow: 0 0 12px currentColor; animation: pulse 2s ease-in-out infinite;
+}
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
 
-/* ── throughput sparkline ─────────────────────────────────────────── */
-.pulse-panel {
-  margin-top: 18px; padding: 14px 16px 10px;
-  border: 1px solid var(--border-soft); border-radius: var(--radius);
-  background: rgba(9,14,20,.55);
+/* Floating metric cluster: no boxes, only numbers separated by hairlines. */
+/* Top hairline reads as a readout strip: one full-width band of figures. */
+.cluster {
+  display: flex; flex-wrap: wrap; align-items: flex-start;
+  border-top: 1px solid var(--line); padding-top: 16px;
 }
-.pulse-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; justify-content: space-between; margin-bottom: 6px; }
-.pulse-title { font-size: 11.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
-.pulse-now { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
-.pulse-now b { color: var(--accent); font-weight: 700; }
-#spark { display: block; width: 100%; height: 56px; overflow: visible; }
+.m {
+  display: flex; flex-direction: column; gap: 3px; flex: 1 1 0;
+  padding: 2px 20px; border-left: 1px solid var(--line); min-width: 0;
+}
+.m:first-child { border-left: 0; padding-left: 0; }
+.m:last-child { padding-right: 0; }
+.m-label {
+  font-family: var(--mono); font-size: 11px; letter-spacing: .18em;
+  text-transform: uppercase; color: var(--muted);
+}
+.m-value {
+  font-size: clamp(1.7rem, 3.1vw, 2.6rem); font-weight: 600; line-height: 1;
+  letter-spacing: -.03em; font-variant-numeric: tabular-nums; color: var(--ink);
+}
+.m-note { font-family: var(--mono); font-size: 11px; color: var(--faint); }
+
+/* ── traffic tape ─────────────────────────────────────────────────── */
+.tape {
+  margin-top: clamp(30px, 6vh, 60px);
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  padding-block: 16px 14px; position: relative;
+}
+.tape::before {
+  content: ""; position: absolute; inset: 44px 0 40px 0; pointer-events: none;
+  background: repeating-linear-gradient(to right, var(--line-soft) 0 1px, transparent 1px 10%);
+}
+.tape-head { display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: baseline; justify-content: space-between; }
+.tape-title {
+  font-family: var(--mono); font-size: 11px; letter-spacing: .2em;
+  text-transform: uppercase; color: var(--muted);
+}
+.tape-stat { font-family: var(--mono); font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.tape-stat b { color: var(--signal); font-weight: 600; }
+.tape-stat .sep { color: var(--faint); margin-inline: 4px; }
+#spark { display: block; width: 100%; height: clamp(84px, 12vw, 132px); overflow: visible; position: relative; }
 .spark-area { fill: url(#sparkGrad); }
-.spark-line { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
-.spark-empty { fill: var(--faint); font-size: 11px; }
+.spark-line {
+  fill: none; stroke: var(--signal); stroke-width: 1.6; stroke-linejoin: round;
+  stroke-linecap: round; vector-effect: non-scaling-stroke;
+}
+.tape-axis {
+  display: flex; justify-content: space-between; font-family: var(--mono);
+  font-size: 10px; letter-spacing: .1em; color: var(--muted); margin-top: 4px;
+}
+.tape-foot {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px;
+  margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line-soft);
+  font-family: var(--mono); font-size: 12px; color: var(--muted);
+}
+.fact b { color: var(--ink); font-weight: 500; }
+.fact-live::before {
+  content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%;
+  background: var(--ok); margin-right: 6px; vertical-align: 1px;
+  box-shadow: 0 0 8px rgba(63, 224, 196, .7);
+}
+.links { display: flex; flex-wrap: wrap; gap: 14px; margin-left: auto; }
+.links a { color: var(--muted); border-bottom: 1px solid var(--line-strong); padding-bottom: 1px; transition: color .15s, border-color .15s; }
+.links a:hover { color: var(--signal); border-color: var(--signal); text-decoration: none; }
 
-/* ── cards ────────────────────────────────────────────────────────── */
-.cards {
-  display: grid; gap: 12px; margin-bottom: 26px;
-  grid-template-columns: repeat(auto-fit, minmax(178px, 1fr));
+/* ── ledger ───────────────────────────────────────────────────────── */
+.ledger { margin-top: clamp(32px, 6vh, 64px); }
+.ledger-head {
+  display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: flex-end;
+  justify-content: space-between; margin-bottom: 16px;
 }
-.card {
-  position: relative; overflow: hidden;
-  background: linear-gradient(180deg, var(--panel) 0%, var(--panel-2) 100%);
-  border: 1px solid var(--border); border-radius: var(--radius);
-  padding: 15px 16px 14px; display: flex; flex-direction: column; gap: 3px;
-  box-shadow: var(--shadow); transition: border-color .18s, transform .18s;
-}
-.card:hover { border-color: #2a3a4e; transform: translateY(-1px); }
-/* Per-card accent stripe: each KPI gets its own colour so the row is not five
-   identical grey boxes. */
-.card::after {
-  content: ""; position: absolute; inset: 0 auto 0 0; width: 2px;
-  background: var(--card-accent, var(--accent)); opacity: .85;
-}
-.card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.card-label { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; font-weight: 600; }
-.card-icon { font-size: 13px; opacity: .5; line-height: 1; }
-.card-value { font-size: 27px; font-weight: 700; letter-spacing: -.03em; font-variant-numeric: tabular-nums; line-height: 1.15; }
-.card-note { font-size: 11.5px; color: var(--faint); }
-.card-note b { color: var(--muted); font-weight: 600; }
-
-/* ── monitor ──────────────────────────────────────────────────────── */
-.monitor-head { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; justify-content: space-between; margin-bottom: 14px; }
-h2 { margin: 0; font-size: 18.5px; letter-spacing: -.015em; font-weight: 680; }
-.section-note { margin: 3px 0 0; color: var(--muted); font-size: 12.5px; }
-.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+h2 { margin: 0; font-size: clamp(1.15rem, 2vw, 1.5rem); letter-spacing: -.015em; font-weight: 600; }
+.section-note { margin: 6px 0 0; color: var(--muted); font-size: 12.5px; max-width: 62ch; }
+.controls { display: flex; flex-wrap: wrap; gap: 12px 22px; align-items: center; }
 #search {
-  background: var(--panel); border: 1px solid var(--border); color: var(--text);
-  border-radius: var(--radius-sm); padding: 8px 13px; font-size: 13px; min-width: 230px;
+  background: transparent; border: 0; border-bottom: 1px solid var(--line-strong);
+  color: var(--ink); border-radius: 0; padding: 8px 2px; font-family: var(--mono);
+  font-size: 12.5px; min-width: 250px; outline: none;
   transition: border-color .15s, box-shadow .15s;
 }
-#search::placeholder { color: var(--faint); }
-#search:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(90,162,255,.14); }
-.filters { display: flex; gap: 5px; flex-wrap: wrap; }
+#search::placeholder { color: var(--muted); opacity: .75; }
+#search:focus { border-color: var(--signal); box-shadow: 0 1px 0 0 var(--signal); }
+.filters { display: flex; flex-wrap: wrap; gap: 16px; }
 .filter {
-  background: var(--panel); border: 1px solid var(--border); color: var(--muted);
-  border-radius: 8px; padding: 7px 11px; font-size: 12px; cursor: pointer; font-weight: 600;
-  transition: color .15s, border-color .15s, background .15s;
-  display: inline-flex; align-items: center; gap: 6px;
+  background: none; border: 0; border-bottom: 1px solid transparent; border-radius: 0;
+  color: var(--muted); padding: 6px 0; cursor: pointer; font-family: var(--mono);
+  font-size: 11px; letter-spacing: .12em; text-transform: uppercase; font-weight: 500;
+  display: inline-flex; align-items: center; gap: 6px; transition: color .15s, border-color .15s;
 }
-.filter:hover { color: var(--text); border-color: #2a3a4e; }
-.filter.active { color: var(--text); border-color: var(--accent); background: rgba(90,162,255,.13); }
-/* A coloured dot on each filter so the control maps to the pill colours. */
-.filter .fdot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .9; }
+.filter:hover { color: var(--ink); }
+.filter.active { color: var(--ink); border-bottom-color: var(--signal); }
+.filter .fdot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 .filter[data-filter="all"] .fdot { display: none; }
 .filter[data-filter="error"] .fdot { color: var(--error); }
 .filter[data-filter="warn"] .fdot { color: var(--warn); }
@@ -626,113 +633,112 @@ h2 { margin: 0; font-size: 18.5px; letter-spacing: -.015em; font-weight: 680; }
 .filter[data-filter="idle"] .fdot { color: var(--idle); }
 
 .cold-start {
-  background: rgba(251,191,36,.07); border: 1px solid rgba(251,191,36,.28);
-  color: var(--warn); border-radius: var(--radius-sm); padding: 11px 15px;
-  font-size: 13px; margin: 0 0 14px;
+  border-left: 2px solid var(--warn); background: rgba(255, 180, 84, .05);
+  color: var(--warn); padding: 10px 14px; font-size: 12.5px; margin: 0 0 16px;
 }
 .group {
-  border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 11px;
-  background: var(--panel-2); overflow: hidden;
-  box-shadow: 0 1px 2px rgba(0,0,0,.3);
+  border: 0; border-top: 1px solid var(--line); margin: 0; padding: 0; background: none;
 }
+.group + .group { margin-top: 10px; }
 .group > summary {
-  cursor: pointer; padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 9px;
-  align-items: center; list-style: none; user-select: none;
-  transition: background .15s;
+  cursor: pointer; padding: 16px 0; display: grid;
+  grid-template-columns: 12px auto minmax(0, 1fr) auto auto; align-items: baseline;
+  gap: 12px; list-style: none; user-select: none;
 }
-.group > summary:hover { background: rgba(90,162,255,.045); }
 .group > summary::-webkit-details-marker { display: none; }
 .group > summary::before {
-  content: "▸"; color: var(--faint); font-size: 10px; transition: transform .18s;
-  display: inline-block;
+  content: "▸"; color: var(--signal); font-size: 10px; transition: transform .18s;
+  display: inline-block; transform-origin: center;
 }
 .group[open] > summary::before { transform: rotate(90deg); }
 .group-name {
-  font-weight: 700; text-transform: uppercase; letter-spacing: .09em; font-size: 11.5px;
-  color: var(--text);
+  font-family: var(--mono); font-weight: 600; text-transform: uppercase;
+  letter-spacing: .2em; font-size: 12px; color: var(--signal);
 }
-.group-desc { color: var(--faint); font-size: 12px; flex: 1 1 auto; min-width: 0; }
-.group-count {
-  color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums;
-  background: rgba(90,162,255,.08); border: 1px solid rgba(90,162,255,.16);
-  border-radius: 999px; padding: 2px 9px; white-space: nowrap;
-}
-/* Live health dots per group, so a collapsed group still reports its state. */
+.group-desc { color: var(--faint); font-family: var(--mono); font-size: 11px; min-width: 0; }
+.group-count { color: var(--muted); font-family: var(--mono); font-size: 11px; white-space: nowrap; }
 .group-badges { display: inline-flex; gap: 5px; align-items: center; }
 .gbadge {
-  font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums;
-  padding: 1px 6px; border-radius: 5px; border: 1px solid transparent;
+  font-family: var(--mono); font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums;
+  padding: 1px 6px; border: 1px solid transparent;
 }
-.gbadge-error { color: var(--error); background: rgba(251,113,133,.12); border-color: rgba(251,113,133,.3); }
-.gbadge-warn { color: var(--warn); background: rgba(251,191,36,.12); border-color: rgba(251,191,36,.3); }
-.gbadge-stale { color: var(--stale); background: rgba(167,139,250,.12); border-color: rgba(167,139,250,.3); }
+.gbadge-error { color: var(--error); border-color: rgba(255, 107, 122, .4); background: rgba(255, 107, 122, .08); }
+.gbadge-warn { color: var(--warn); border-color: rgba(255, 180, 84, .4); background: rgba(255, 180, 84, .08); }
+.gbadge-stale { color: var(--stale); border-color: rgba(183, 156, 255, .4); background: rgba(183, 156, 255, .08); }
 
-.table-wrap { overflow-x: auto; border-top: 1px solid var(--border-soft); }
+.table-wrap { overflow-x: auto; border-top: 1px solid var(--line-soft); }
 table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 th {
-  text-align: left; padding: 8px 14px; font-size: 10.5px; letter-spacing: .08em;
-  text-transform: uppercase; color: var(--faint); font-weight: 700;
-  background: var(--panel); position: sticky; top: 0; white-space: nowrap;
-  border-bottom: 1px solid var(--border-soft);
+  text-align: left; padding: 9px 10px; font-family: var(--mono); font-size: 10px;
+  letter-spacing: .18em; text-transform: uppercase; color: var(--faint); font-weight: 500;
+  background: rgba(4, 7, 11, .78); backdrop-filter: blur(6px); position: sticky; top: 0;
+  white-space: nowrap; border-bottom: 1px solid var(--line);
 }
-td { padding: 8px 14px; border-top: 1px solid rgba(29,40,54,.55); vertical-align: middle; }
+td { padding: 9px 10px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
 tbody tr { transition: background .12s; }
-tbody tr:hover { background: rgba(90,162,255,.055); }
-/* The left edge carries the health colour, so a scan of the table reads as a
+tbody tr:nth-child(even) { background: rgba(120, 170, 180, .018); }
+tbody tr:hover { background: linear-gradient(90deg, rgba(63, 224, 196, .07), transparent 65%); }
+/* The left edge carries the health colour, so a scan of the ledger reads as a
    status strip rather than a wall of identical rows. */
 tbody tr td:first-child { position: relative; }
 tbody tr td:first-child::before {
   content: ""; position: absolute; inset: 0 auto 0 0; width: 2px;
   background: currentColor; opacity: 0;
 }
-tbody tr[data-health="error"] td:first-child::before { background: var(--error); opacity: .9; }
-tbody tr[data-health="warn"] td:first-child::before { background: var(--warn); opacity: .85; }
-tbody tr[data-health="stale"] td:first-child::before { background: var(--stale); opacity: .8; }
-tbody tr[data-health="ok"] td:first-child::before { background: var(--ok); opacity: .55; }
+tbody tr[data-health="error"] td:first-child::before { background: var(--error); opacity: .95; }
+tbody tr[data-health="warn"] td:first-child::before { background: var(--warn); opacity: .9; }
+tbody tr[data-health="stale"] td:first-child::before { background: var(--stale); opacity: .85; }
+tbody tr[data-health="ok"] td:first-child::before { background: var(--ok); opacity: .6; }
 tr.hidden { display: none; }
-.col-num, .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.col-status { width: 92px; }
-.col-method { width: 72px; }
-.method { font-family: var(--mono); font-size: 10.5px; color: var(--accent); font-weight: 700; letter-spacing: .03em; }
-.path-cell { display: flex; flex-direction: column; gap: 1px; min-width: 270px; }
-.path { font-family: var(--mono); font-size: 12px; word-break: break-all; }
+.col-num, .num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.col-status { width: 96px; }
+.col-method { width: 70px; }
+.method { font-family: var(--mono); font-size: 10px; color: var(--method); font-weight: 600; letter-spacing: .08em; }
+.path-cell { display: flex; flex-direction: column; gap: 1px; min-width: 280px; }
+.path { font-family: var(--mono); font-size: 12px; color: var(--ink); word-break: break-all; }
+.path:hover { color: var(--signal); }
 .summary { color: var(--faint); font-size: 11px; }
 .pill {
-  display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px;
-  border-radius: 999px; font-size: 11px; font-weight: 650; border: 1px solid transparent;
+  display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono);
+  font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .1em;
 }
 .pill .dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
-.pill-ok { color: var(--ok); background: rgba(52,211,153,.1); border-color: rgba(52,211,153,.28); }
-.pill-warn { color: var(--warn); background: rgba(251,191,36,.1); border-color: rgba(251,191,36,.28); }
-.pill-error { color: var(--error); background: rgba(251,113,133,.1); border-color: rgba(251,113,133,.3); }
-.pill-idle { color: var(--idle); background: rgba(85,100,122,.14); border-color: rgba(85,100,122,.3); }
-.pill-stale { color: var(--stale); background: rgba(167,139,250,.1); border-color: rgba(167,139,250,.28); }
-.code { font-family: var(--mono); font-size: 11px; font-weight: 700; }
+.pill-ok { color: var(--ok); }
+.pill-warn { color: var(--warn); }
+.pill-error { color: var(--error); }
+.pill-idle { color: var(--idle); }
+.pill-stale { color: var(--stale); }
+.code { font-family: var(--mono); font-size: 11px; font-weight: 600; }
 .code-ok { color: var(--ok); }
 .code-warn { color: var(--warn); }
 .code-error { color: var(--error); }
 .code-stale { color: var(--stale); }
 .muted { color: var(--faint); }
-/* Latency bar: a cheap in-cell bar chart so the latency columns are not just
-   numbers. Width is set inline from the max observed latency. */
 .lat { display: inline-flex; align-items: center; gap: 7px; justify-content: flex-end; }
-.lat-bar { height: 3px; border-radius: 2px; background: var(--accent); opacity: .55; min-width: 2px; }
-.lat-bar.is-slow { background: var(--warn); opacity: .8; }
+.lat-bar { height: 2px; background: var(--signal); opacity: .55; min-width: 2px; }
+.lat-bar.is-slow { background: var(--warn); opacity: .85; }
 
 /* ── footer ───────────────────────────────────────────────────────── */
 footer {
-  margin-top: 32px; padding-top: 18px; border-top: 1px solid var(--border-soft);
-  color: var(--faint); font-size: 12px; display: flex; flex-wrap: wrap;
-  gap: 10px; justify-content: space-between;
+  margin-top: 56px; padding-top: 16px; border-top: 1px solid var(--line);
+  color: var(--faint); font-family: var(--mono); font-size: 11px;
+  display: flex; flex-wrap: wrap; gap: 10px 20px; justify-content: space-between;
 }
 footer code { font-family: var(--mono); color: var(--muted); }
+@media (max-width: 900px) {
+  .m { flex: 1 1 30%; padding: 8px 16px 8px 0; border-left: 0; min-width: 0; }
+  .m:last-child { padding-right: 0; }
+  .m-label { min-height: 2.4em; }
+  .links { margin-left: 0; }
+  .links a { padding: 6px 0; }
+}
 @media (max-width: 720px) {
-  body { padding: 18px 12px 40px; }
-  .hero { padding: 16px; border-radius: 14px; }
+  body { padding-bottom: 28px; }
   .col-num:last-child, td:last-child { display: none; }
-  .path-cell { min-width: 170px; }
+  .path-cell { min-width: 180px; }
   #search { min-width: 100%; }
-  .card-value { font-size: 23px; }
+  .group > summary { grid-template-columns: 12px auto 1fr auto; }
+  .group-desc { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -740,9 +746,10 @@ footer code { font-family: var(--mono); color: var(--muted); }
 </style>
 </head>
 <body>
-"#;
+<canvas id="field" aria-hidden="true"></canvas>
+"##;
 
-const PAGE_FOOT: &str = r#"<footer>
+const PAGE_FOOT: &str = r##"<footer>
   <span>Scraper API — <code>Rust</code> + <code>Axum</code>. Counters are kept in-process and flushed to Redis every second, so totals survive a restart.</span>
   <span>Auto-refresh 5s · <a href="/api/status">status JSON</a></span>
 </footer>
@@ -753,10 +760,73 @@ const PAGE_FOOT: &str = r#"<footer>
   var REFRESH_MS = 5000;
   var overallEl = document.getElementById("overall");
   var overallText = document.getElementById("overall-text");
-  var uptimeEl = document.getElementById("uptime");
   var updatedEl = document.getElementById("updated");
 
   var LABELS = { ok: "ok", warn: "warn", error: "error", idle: "idle", stale: "stale" };
+
+  // ── ambient field: a full-bleed drift of dots tinted by the overall health
+  // and paced by the request rate. Purely decorative, aria-hidden, and drawn
+  // once (no loop) when the user prefers reduced motion.
+  (function ambient() {
+    var canvas = document.getElementById("field");
+    if (!canvas || !canvas.getContext) return;
+    var ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var W = 0, H = 0, dpr = 1;
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      W = canvas.clientWidth; H = canvas.clientHeight;
+      canvas.width = Math.max(1, Math.floor(W * dpr));
+      canvas.height = Math.max(1, Math.floor(H * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    var COLORS = {
+      ok: [63, 224, 196], warn: [255, 180, 84], error: [255, 107, 122],
+      idle: [110, 140, 150], stale: [183, 156, 255]
+    };
+    var tint = COLORS.idle.slice();
+    var load = 0.15;
+    var pts = [];
+    for (var i = 0; i < 70; i += 1) {
+      pts.push({
+        x: Math.random(), y: Math.random(), z: Math.random() * 0.8 + 0.2,
+        vx: (Math.random() - 0.5) * 0.0006, vy: (Math.random() - 0.5) * 0.0006,
+        r: Math.random() * 1.4 + 0.4
+      });
+    }
+
+    function frame() {
+      var speed = 0.35 + load * 1.8;
+      ctx.clearRect(0, 0, W, H);
+      for (var i = 0; i < pts.length; i += 1) {
+        var p = pts[i];
+        p.x += p.vx * speed; p.y += p.vy * speed;
+        if (p.x < 0) p.x += 1; if (p.x > 1) p.x -= 1;
+        if (p.y < 0) p.y += 1; if (p.y > 1) p.y -= 1;
+        var rad = p.r * p.z * (1 + load * 0.8);
+        ctx.beginPath();
+        ctx.arc(p.x * W, p.y * H, rad, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(" + tint[0] + "," + tint[1] + "," + tint[2] + "," + (0.05 + p.z * 0.1) + ")";
+        ctx.fill();
+      }
+      var glow = ctx.createRadialGradient(W * 0.76, H * 0.14, 0, W * 0.76, H * 0.14, Math.max(W, H) * 0.55);
+      glow.addColorStop(0, "rgba(" + tint[0] + "," + tint[1] + "," + tint[2] + ",0.05)");
+      glow.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, W, H);
+      if (!reduce) window.requestAnimationFrame(frame);
+    }
+    if (reduce) { frame(); } else { window.requestAnimationFrame(frame); }
+
+    window.__ambient = function (overall, rpm) {
+      if (COLORS[overall]) tint = COLORS[overall].slice();
+      load = Math.min(1, Math.log(1 + (rpm || 0)) / 5);
+    };
+  })();
 
   function pct(fraction) {
     return (fraction * 100).toFixed(2) + "%";
@@ -780,7 +850,7 @@ const PAGE_FOOT: &str = r#"<footer>
 
   // Sparkline over the trailing-minute series. Drawn as two paths (area + line)
   // in a fixed 600x56 viewBox with `preserveAspectRatio="none"`, so it stretches
-  // to whatever width the panel has without needing a resize listener.
+  // to whatever width the band has without needing a resize listener.
   var SPARK_W = 600;
   var SPARK_H = 56;
   var SPARK_PAD = 4;
@@ -929,8 +999,8 @@ const PAGE_FOOT: &str = r#"<footer>
     var tbody = document.querySelector('tbody[data-tbody="' + group.tag + '"]');
     if (tbody) return tbody;
 
-    var monitor = document.querySelector("section.monitor");
-    if (!monitor) return null;
+    var ledger = document.querySelector("section.ledger");
+    if (!ledger) return null;
 
     var details = document.createElement("details");
     details.className = "group";
@@ -944,11 +1014,15 @@ const PAGE_FOOT: &str = r#"<footer>
     var desc = document.createElement("span");
     desc.className = "group-desc";
     desc.textContent = group.description || "";
+    var badges = document.createElement("span");
+    badges.className = "group-badges";
+    badges.dataset.groupBadges = group.tag;
     var count = document.createElement("span");
     count.className = "group-count";
     count.dataset.groupCount = group.tag;
     summary.appendChild(name);
     summary.appendChild(desc);
+    summary.appendChild(badges);
     summary.appendChild(count);
 
     var wrap = document.createElement("div");
@@ -957,7 +1031,7 @@ const PAGE_FOOT: &str = r#"<footer>
 
     var thead = document.createElement("thead");
     var headRow = document.createElement("tr");
-    ["Status", "Method", "Path", "Request", "Error", "Avg", "Max", "Last"].forEach(function (label, index) {
+    ["Status", "Method", "Path", "Request", "Error", "Avg ms", "Max ms", "Last"].forEach(function (label, index) {
       var th = document.createElement("th");
       th.textContent = label;
       th.className = index === 0 ? "col-status" : index === 1 ? "col-method" : index === 2 ? "col-path" : "col-num";
@@ -973,7 +1047,7 @@ const PAGE_FOOT: &str = r#"<footer>
     wrap.appendChild(table);
     details.appendChild(summary);
     details.appendChild(wrap);
-    monitor.appendChild(details);
+    ledger.appendChild(details);
 
     return body;
   }
@@ -1012,11 +1086,17 @@ const PAGE_FOOT: &str = r#"<footer>
           data.stats.server_errors + " 5xx");
         setText("stat-endpoints", String(data.counts.total));
         setText("stat-endpoint-detail",
-          data.counts.ok + " ok · " + data.counts.warn + " warn · " +
-          data.counts.error + " error · " + data.counts.stale + " stale · " +
-          data.counts.idle + " idle");
+          (data.counts.warn + data.counts.error + data.counts.stale === 0)
+            ? data.counts.ok + " ok · " + data.counts.idle + " idle · of " +
+              data.service.documented_operations + " documented"
+            : "of " + data.service.documented_operations + " documented · " +
+              data.counts.ok + " ok · " + data.counts.warn + " warn · " +
+              data.counts.error + " error · " + data.counts.stale + " stale · " +
+              data.counts.idle + " idle");
         setText("uptime", duration(data.service.uptime_secs));
         setText("persistence", data.persistence === "redis" ? "persisted in Redis" : "in-process");
+
+        if (window.__ambient) window.__ambient(data.overall, data.stats.requests_last_minute);
 
         if (data.throughput) {
           renderSpark(data.throughput);
@@ -1031,7 +1111,7 @@ const PAGE_FOOT: &str = r#"<footer>
         }
 
         if (overallEl) {
-          overallEl.className = "overall overall-" + data.overall;
+          overallEl.className = "verdict overall-" + data.overall;
         }
         if (overallText) {
           overallText.textContent = data.overall === "ok" ? "All endpoints healthy"
@@ -1054,7 +1134,7 @@ const PAGE_FOOT: &str = r#"<footer>
           tbody.replaceChildren();
           group.endpoints.forEach(function (ep) { tbody.appendChild(renderRow(ep)); });
           var countEl = document.querySelector('[data-group-count="' + group.tag + '"]');
-          if (countEl) countEl.textContent = group.endpoints.length + " endpoint";
+          if (countEl) countEl.textContent = group.endpoints.length + (group.endpoints.length === 1 ? " endpoint" : " endpoints");
 
           // Rebuild the health badges: a group can gain its first failure after
           // the page loaded, and a stale badge would hide it.
@@ -1112,7 +1192,7 @@ const PAGE_FOOT: &str = r#"<footer>
 </script>
 </body>
 </html>
-"#;
+"##;
 
 #[cfg(test)]
 mod tests {
