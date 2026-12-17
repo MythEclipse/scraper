@@ -97,22 +97,24 @@ fn render_mast(snapshot: &StatusResponse) -> String {
         "{} ok · {} 4xx · {} 5xx",
         stats.ok, stats.client_errors, stats.server_errors
     );
-    let ep_detail = if counts.warn + counts.error + counts.stale == 0 {
-        format!(
-            "{} ok · {} idle · of {} documented",
-            counts.ok, counts.idle, snapshot.service.documented_operations
-        )
-    } else {
-        format!(
-            "of {} documented · {} ok · {} warn · {} error · {} stale · {} idle",
-            snapshot.service.documented_operations,
-            counts.ok,
-            counts.warn,
-            counts.error,
-            counts.stale,
-            counts.idle
-        )
-    };
+    // Only non-zero buckets are named, so the caption stays one line in the
+    // common case and still reports every state that actually occurs.
+    let mut tally = vec![format!("{} ok", counts.ok)];
+    for (name, value) in [
+        ("warn", counts.warn),
+        ("error", counts.error),
+        ("stale", counts.stale),
+        ("idle", counts.idle),
+    ] {
+        if value > 0 {
+            tally.push(format!("{value} {name}"));
+        }
+    }
+    let ep_detail = format!(
+        "{} · of {} documented",
+        tally.join(" · "),
+        snapshot.service.documented_operations
+    );
 
     format!(
         r##"<header class="masthead">
@@ -1085,14 +1087,13 @@ const PAGE_FOOT: &str = r##"<footer>
           data.stats.ok + " ok · " + data.stats.client_errors + " 4xx · " +
           data.stats.server_errors + " 5xx");
         setText("stat-endpoints", String(data.counts.total));
+        var tally = [data.counts.ok + " ok"];
+        [["warn", data.counts.warn], ["error", data.counts.error],
+         ["stale", data.counts.stale], ["idle", data.counts.idle]].forEach(function (pair) {
+          if (pair[1] > 0) tally.push(pair[1] + " " + pair[0]);
+        });
         setText("stat-endpoint-detail",
-          (data.counts.warn + data.counts.error + data.counts.stale === 0)
-            ? data.counts.ok + " ok · " + data.counts.idle + " idle · of " +
-              data.service.documented_operations + " documented"
-            : "of " + data.service.documented_operations + " documented · " +
-              data.counts.ok + " ok · " + data.counts.warn + " warn · " +
-              data.counts.error + " error · " + data.counts.stale + " stale · " +
-              data.counts.idle + " idle");
+          tally.join(" · ") + " · of " + data.service.documented_operations + " documented");
         setText("uptime", duration(data.service.uptime_secs));
         setText("persistence", data.persistence === "redis" ? "persisted in Redis" : "in-process");
 
