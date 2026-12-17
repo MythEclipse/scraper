@@ -236,6 +236,45 @@ mod tests {
     }
 
     #[test]
+    fn a_fresh_success_outranks_historical_errors() -> Result<(), Box<dyn std::error::Error>> {
+        let registry = EndpointRegistry::new([("GET", "/recovered")]);
+        let metrics = registry.for_route("GET", "/recovered");
+        for _ in 0..8 {
+            metrics.start();
+            metrics.finish(502, 100);
+        }
+        // The endpoint recovers: the last call succeeds.
+        metrics.start();
+        metrics.finish(200, 100);
+        let snapshot = registry
+            .snapshot_of("GET /recovered")
+            .ok_or("counted route")?;
+        assert_eq!(snapshot.requests, 9);
+        assert_eq!(snapshot.last_status, 200);
+        assert!(
+            snapshot.error_rate > 0.5,
+            "historical error rate is still reported"
+        );
+        assert_eq!(
+            snapshot.health,
+            crate::observability::telemetry::Health::Ok,
+            "a fresh success must not stay marked failing"
+        );
+
+        // A fresh 5xx is still an error.
+        metrics.start();
+        metrics.finish(500, 100);
+        let snapshot = registry
+            .snapshot_of("GET /recovered")
+            .ok_or("counted route")?;
+        assert_eq!(
+            snapshot.health,
+            crate::observability::telemetry::Health::Error
+        );
+        Ok(())
+    }
+
+    #[test]
     fn fallback_handles_unmatched_requests_and_unknown_methods() {
         let registry = EndpointRegistry::new([("GET", "/health")]);
         for (method, path, status) in [

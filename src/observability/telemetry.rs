@@ -159,8 +159,9 @@ fn stale_after_ms() -> u64 {
 /// the status codes the service itself produced:
 ///
 /// * `idle`  — the route has never been called since the store was created.
-/// * `error` — the last call returned 5xx, or at least half of all calls did
-///   (a flapping upstream: one 200 does not hide a broken endpoint).
+/// * `error` — the last call returned 5xx. A fresh success is `ok` even when
+///   the lifetime error rate is high: the counters outlive restarts, and an
+///   old outage must not keep an endpoint marked failing after it recovered.
 /// * `warn`  — the last call returned 4xx: the route is alive but the request
 ///   was rejected (usually a missing query parameter).
 /// * `ok`    — the last call succeeded.
@@ -294,7 +295,7 @@ impl EndpointMetrics {
             Health::Idle
         } else if is_stale {
             Health::Stale
-        } else if last_status >= 500 || (requests >= 4 && server_errors * 2 >= requests) {
+        } else if last_status >= 500 {
             Health::Error
         } else if last_status >= 400 {
             Health::Warn

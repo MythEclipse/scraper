@@ -22,7 +22,7 @@ visible) and which any external uptime checker can read directly.
   vs `in-process`). The flush writes absolute values, so a retry or a double
   flush cannot inflate a count.
 - Health per endpoint: `ok` (last call 2xx), `warn` (last call 4xx — alive but
-  rejecting the request), `error` (last call 5xx, or ≥50% of calls did), `idle`
+  rejecting the request), `error` (last call 5xx), `idle`
   (never called), `stale` (last observation older than the staleness window, so
   no live verdict is asserted).
 - Staleness matters because the counters outlive the process: an endpoint that
