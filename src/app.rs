@@ -28,6 +28,8 @@ pub fn configure() -> ApplicationBuilder {
         .with_middleware(|middleware, _| {
             middleware
                 .trust_proxies(["127.0.0.1", "::1"])
+                // Public API served behind a reverse proxy under any host name.
+                .trust_hosts(["*"])
                 .append(laravel::http::layer(
                     tower_http::compression::CompressionLayer::new(),
                 ));
