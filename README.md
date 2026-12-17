@@ -7,20 +7,20 @@ and a monitor for every documented endpoint. `GET /api/status` returns the same
 snapshot as JSON, which the page polls every five seconds (only while the tab is
 visible) and which any external uptime checker can read directly.
 
-- The endpoint catalog is **derived from the OpenAPI document**, and the OpenAPI
-  document is built from the endpoint plugins: each endpoint is one file that
-  declares its route and its `#[utoipa::path]` metadata together, so a route
-  appears on the homepage immediately — there is no second list to keep in sync,
-  and a plugin cannot be mounted without being documented.
+- The application is a single-crate **Laravel for Rust** app (`src/app.rs`,
+  `src/routes/api.rs`) started from the official `laravel new example-app --rust`
+  starter. The endpoint catalog (`src/routes/catalog.rs`) and the OpenAPI
+  document are kept in parity by a test, so a route cannot be mounted without
+  being documented or catalogued.
 - Counters live in-process (`observability::telemetry`), keyed by the matched
   route *template* (`GET /api/anime/detail/{slug}`), so memory does not grow
   with traffic. The request path never talks to Redis.
-- They are **persisted to Redis** by a write-behind loop
-  (`observability::status_store`) once a second, plus a final flush on shutdown,
-  and read back on boot. Totals therefore survive restarts and deploys, and the
-  dashboard shows which store is in use (`statistik tersimpan di Redis` vs
-  `in-process`). The flush writes absolute values, so a retry or a double flush
-  cannot inflate a count.
+- They are **persisted to Redis** by a Laravel `with_ticks` task
+  (`observability::status_store::flush_tick`) once a second, plus a final flush
+  on shutdown, and read back on boot. Totals therefore survive restarts and
+  deploys, and the dashboard shows which store is in use (`persisted in Redis`
+  vs `in-process`). The flush writes absolute values, so a retry or a double
+  flush cannot inflate a count.
 - Health per endpoint: `ok` (last call 2xx), `warn` (last call 4xx — alive but
   rejecting the request), `error` (last call 5xx, or ≥50% of calls did), `idle`
   (never called), `stale` (last observation older than the staleness window, so
@@ -38,12 +38,12 @@ visible) and which any external uptime checker can read directly.
 
 ## Layout
 
-Two directories, one rule.
+Single crate at the repository root (`[package] name = "scraper"`,
+`[lib] name = "app"`), Laravel for Rust (`laravel-rust 0.4`).
 
 `src/core/` is feature-agnostic mechanism: HTTP client, HTML parsing, retry,
-rate limiting, cache, pagination, errors, request validation, the endpoint
-registry. Nothing in `core/` names a feature, and nothing in `core/` imports
-from `features/`.
+cache, pagination, errors, request validation. Nothing in `core/` names a
+feature, and nothing in `core/` imports from `features/`.
 
 `src/features/<name>/` is one folder per feature. A folder owns everything about
 that feature:
@@ -60,22 +60,16 @@ features/anime/
                     `#[utoipa::path]`, and its own registration
 ```
 
-Adding a feature means creating `src/features/<name>/` and adding one
-`pub mod <name>;` line to `src/features/mod.rs`. No other file changes — which
-is the point: a new feature cannot break an existing one. That was verified by
-adding a throwaway feature and confirming every shared file's checksum was
-unchanged while its route appeared in the router and in OpenAPI automatically.
+Adding a feature means creating `src/features/<name>/`, adding one
+`pub mod <name>;` line to `src/features/mod.rs`, mounting its routes in
+`src/routes/api.rs`, and listing them in `src/routes/catalog.rs` (the parity
+test enforces the three stay in sync).
 
-Each endpoint file registers itself through `endpoint_plugin!`, so a route and
-its OpenAPI metadata are one declaration in one file. There is no central route
-table and no central document list to forget to update.
+### Data layout and route metadata
 
-### Data layout and plugin execution
-
-Plugin discovery still uses `inventory`. On first use, `core::plugin::endpoints()`
-copies the descriptors into one sorted, immutable slice. Router construction,
-OpenAPI generation, and telemetry all consume that catalog. Registration and
-documentation callbacks run during assembly, outside endpoint request handling.
+`src/routes/catalog.rs` is the immutable endpoint catalog consumed by telemetry
+and the dashboard; `src/routes/api.rs` mounts exactly the same routes through the
+Laravel router.
 
 Telemetry separates cold route metadata from mutable counters in two fixed,
 index-aligned arrays. A registered endpoint borrows its counter by method and
@@ -91,10 +85,11 @@ Platform detection borrows the URL's host and compares domain suffixes without
 building lowercase or formatted strings. These are allocation and ownership
 changes; no throughput or latency improvement is claimed without a benchmark.
 
-Request validation lives with the request struct: the struct derives
-`ZodSchema`, the feature's `mod.rs` calls `impl_validated_request!` beside it,
-and the handler calls `validate(params)`. No shared registry enumerates request
-types.
+Request validation lives with the request struct: the struct is marked
+`#[laravel::query]` (for Laravel's `Query<T>` extractor) and the feature's
+`mod.rs` calls `impl_validated_request!` with its length rules beside it; the
+handler calls `validate(params)` to keep the legacy 400 envelope. No shared
+registry enumerates request types.
 
 Two things are shared on purpose, both in `core/`: `pagination.rs` (the page
 envelope every paged listing returns) and `anime_card.rs` (the listing card
@@ -110,23 +105,17 @@ initialization remains retryable, and an initialized manager reconnects after
 I/O failures. Redis stays optional: cache misses and write failures do not make
 read-through requests fail, and the dashboard can use in-process counters.
 
-`mytheclipse-cache` supplies the in-memory L1 only. Its `l2-redis` feature is
-disabled so its older Redis dependency cannot constrain the service's driver.
-The local byte backend preserves cache keys, binary values, millisecond TTLs,
-and invalidation. Status persistence keeps its existing Redis hash format.
+The in-memory L1 (bounded, capped TTL) and byte backend are local to
+`core::redis_cache` / `core::redis_backend` and preserve cache keys, binary
+values, millisecond TTLs, and invalidation. Status persistence keeps its
+existing Redis hash format.
 
-Direct dependency requirements were checked against the latest stable releases
-on December 1, 2026. `Cargo.lock` and `bun.lock` record the resolved versions;
-transitive dependencies follow their upstream compatibility constraints.
-Prereleases are not selected automatically.
+`Cargo.lock` records the resolved versions; transitive dependencies follow
+their upstream compatibility constraints. Prereleases are not selected
+automatically.
 
-Axum 0.8.9, the current stable release used here, requires exactly
-`matchit = 0.8.4`. The registry's latest stable `matchit` is 0.9.2; Cargo also
-reports the newer 0.8.6 patch, which the exact upstream pin excludes. Transitive
-dependencies retain their upstream version requirements.
-
-Clippy checks the whole workspace, all targets, and all features with
-`-D warnings` in CI and the pre-commit hook. Parser literals compile once through
+Clippy checks all targets and all features with `-D warnings` in CI and the
+pre-commit hook. Parser literals compile once through
 a fallible cache; tests validate every registered regex and CSS selector.
 
 Live Redis tests are separate from the default suite. Point both variables at
@@ -158,7 +147,7 @@ pre-push. The script reads the commits you are about to push and picks a bump:
 | 5 or more changed files | minor |
 | anything else | patch |
 
-It then writes that version into `Cargo.toml` (`[workspace.package]`) **and**
+It then writes that version into `Cargo.toml` (`[package]`) **and**
 `package.json`, regenerates `Cargo.lock` (CI builds with `--locked`, so a stale
 lock is a failed build), and commits all three as
 `chore: adjust package.json version (bump)`.

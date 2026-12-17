@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 #
-# scraper-service — Rust binary, built to run on the SAME glibc as production.
+# scraper — Laravel for Rust binary, built to run on the SAME glibc as production.
 #
 # GLIBC REASONING (this is the whole reason the base is not bookworm/alpine):
 #
@@ -64,20 +64,15 @@ RUN curl -fsSL https://sh.rustup.rs \
 WORKDIR /build
 
 # Dependency layer first, so a source-only change does not refetch the registry.
-# This crate pulls ~200 crates (mytheclipse full + axum + sea-orm + tokio);
-# keeping them in their own layer is what makes rebuilds bearable.
-# Workspace manifests first: the dependency layer must resolve against the same
-# member list the real build uses, so stub sources for BOTH crates are created
-# before `cargo fetch`.
+# This crate pulls ~200 crates (laravel-rust + axum + tokio); keeping them in
+# their own layer is what makes rebuilds bearable.
 COPY Cargo.toml Cargo.lock ./
-COPY apps/scraper-service/Cargo.toml apps/scraper-service/
-COPY apps/gateway/Cargo.toml apps/gateway/
-RUN mkdir -p apps/scraper-service/src apps/gateway/src \
- && echo '' > apps/scraper-service/src/lib.rs \
- && echo 'fn main() {}' > apps/gateway/src/main.rs \
+RUN mkdir -p src \
+ && echo '' > src/lib.rs \
+ && echo 'fn main() {}' > src/main.rs \
  && cargo fetch --locked
 
-COPY apps ./apps
+COPY src ./src
 
 # --locked: refuse to touch Cargo.lock, matching CI exactly.
 # --release: opt-level 3 + fat LTO + codegen-units 1 + strip, as Cargo.toml asks.
@@ -159,6 +154,8 @@ WORKDIR /app
 # Playwright fallback reachable at runtime.
 COPY --from=build --chown=scraper:scraper /build/target/release/scraper /usr/local/bin/scraper
 COPY --chown=scraper:scraper scrape_media.py /usr/local/bin/scrape_media.py
+# MiniJinja views are read at runtime relative to APP_BASE_PATH.
+COPY --chown=scraper:scraper resources /app/resources
 
 USER scraper
 
@@ -167,7 +164,9 @@ USER scraper
 EXPOSE 4091
 
 ENV PORT=4091 \
-    APP_ENV=production
+    SERVER_PORT=4091 \
+    APP_ENV=production \
+    APP_BASE_PATH=/app
 
 # HEALTHCHECK: the port is HARD-CODED as 4091. This form is executed by
 # /bin/sh -c, where ${...} is POSIX parameter expansion — not JS — so a
