@@ -54,6 +54,11 @@ fn configured_redis_url() -> String {
         .ok()
         .filter(|value| !value.is_empty())
         .or_else(|| {
+            std::env::var("APP__REDIS_URL")
+                .ok()
+                .filter(|value| !value.is_empty())
+        })
+        .or_else(|| {
             std::env::var("APP_REDIS_URL")
                 .ok()
                 .filter(|value| !value.is_empty())

@@ -58,6 +58,7 @@ pub fn create() -> Application {
 /// Read the configured environment label (used by the dashboard snapshot).
 pub fn environment_label() -> String {
     std::env::var("APP_ENVIRONMENT")
+        .or_else(|_| std::env::var("APP__ENVIRONMENT"))
         .or_else(|_| std::env::var("RUN_MODE"))
         .unwrap_or_else(|_| "development".to_string())
 }
