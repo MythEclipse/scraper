@@ -1,5 +1,7 @@
 # scraper
 
+**Live:** <https://scraper.asepharyana.my.id> · API docs: <https://scraper.asepharyana.my.id/docs>
+
 ## Homepage and public status dashboard
 
 `GET /` serves a server-rendered homepage: service overview, public statistics,
@@ -187,13 +189,13 @@ This repo publishes 1 image(s):
 
 | Package | Image |
 |---|---|
-| `scraper` | `ghcr.io/asepharyana/scraper:scraper:<version>` |
+| `scraper` | `ghcr.io/mytheclipse/scraper:<version>` |
 
 
 Pull one without touching the registry UI:
 
 ```bash
-docker pull ghcr.io/asepharyana/<repo>:<service>:<version>
+docker pull ghcr.io/mytheclipse/<service>:<version>
 ```
 
 ### Adding or removing an image
