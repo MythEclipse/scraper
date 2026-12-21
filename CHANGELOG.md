@@ -1,3 +1,9 @@
+# Unreleased
+
+### Features
+
+* **starter:** complete the Laravel for Rust starter files (AGENTS.md, agent skills, database, console, events, listeners, models, HTTP handlers/middleware, web/channels routes, resources, frontend tooling) and upgrade to laravel-rust 0.4
+
 # [1.3.0](https://github.com/MythEclipse/scraper/compare/v1.2.1...v1.3.0) (2026-11-18)
 
 
