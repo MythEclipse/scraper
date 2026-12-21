@@ -67,3 +67,19 @@ docs/todo.md
 .~moon**
 # agent scratch
 .hermes/
+
+# Laravel for Rust starter
+.env.backup
+.env.production
+/.cargo/config.local.toml
+/.codex
+/.cursor/
+/.nova
+/.vite
+/.vscode
+/.zed
+/bootstrap/ssr
+/public/build
+/public/hot
+/storage/framework/sessions/
+*.log

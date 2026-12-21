@@ -1,9 +1,13 @@
 //! Laravel Rust application configuration.
 
-use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
+use laravel::{Application, inertia, model};
 
+use crate::http::middleware::{HandleInertiaRequests, example_middleware};
+use crate::models::User;
 use crate::routes;
+
+laravel::db::migrations!(fn migrations = "database/migrations");
 
 /// Environment-driven configuration section for the scraper's own settings.
 #[derive(Debug, Clone, laravel::config::Section)]
@@ -22,11 +26,24 @@ pub struct Scraper {
 
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
+        .with_migrations(migrations())
+        .with_schema(laravel::db::schema!("database/schema"))
+        .with_auth(|auth, _| {
+            auth.session::<model::Users<User>>();
+        })
         .with_routing(|routing, _| {
-            routing.routes(routes::api::routes).health("/up");
+            routing
+                .web(routes::web::routes)
+                .routes(routes::api::routes)
+                .channels(routes::channels::routes)
+                .health("/up");
         })
         .with_middleware(|middleware, _| {
             middleware
+                .web(|web| {
+                    web.append(inertia::middleware(HandleInertiaRequests))
+                        .append(example_middleware);
+                })
                 .trust_proxies(["127.0.0.1", "::1"])
                 // Public API served behind a reverse proxy under any host name.
                 .trust_hosts(["*"])

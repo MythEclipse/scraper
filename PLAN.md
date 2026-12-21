@@ -20,7 +20,7 @@ GitFerrum and GMW:
 ### Success criteria
 
 1. Repository root is a single Rust package with `src/main.rs` + `src/app.rs`, `laravel-rust`
-   `0.3.x`, Rust `1.99+`, edition `2024`, and no `[workspace]` / `apps/` members.
+   `0.4.x`, Rust `1.99+`, edition `2024`, and no `[workspace]` / `apps/` members.
 2. All **83 registered endpoints** across the 11 feature groups remain reachable at the same
    paths, with the same methods, query parameters, status codes, response envelopes and JSON
    field shapes.
@@ -142,13 +142,13 @@ publish = false
 name = "app"
 
 [dependencies]
-laravel-rust = { version = "0.3", default-features = false, features = ["minijinja", "redis", "opentelemetry"] }
+laravel-rust = { version = "0.4", features = ["database-postgres", "redis", "sqs", "opentelemetry"] }
 # domain deps kept: reqwest, scraper (html5ever), regex, rayon, url, aes/cipher, chrono, uuid, ...
 ```
 
 - Phase 0 must verify the exact feature set compiles and boots. If `default-features = false`
   or omitting the database feature breaks the framework, fall back to the reference-repo setup:
-  `laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "opentelemetry"] }`
+  `laravel-rust = { version = "0.4", features = ["database-postgres", "redis", "sqs", "opentelemetry"] }`
   with a lazy pool and no migrations (the scraper has no domain tables). Record the chosen
   feature set in this plan before Phase 2 ends.
 - Keep `mimalloc` as the workspace-level global allocator in `src/main.rs`, matching
@@ -258,8 +258,8 @@ Notes:
    markers (`<!doctype html>`, `Monitor per endpoint`, `data-key="GET /api/anime/detail/{slug}"`,
    favicon link), OpenAPI document coverage of all mounted routes.
 5. **Read the crate's own docs for the pinned `laravel-rust` version before coding** (the
-   `docs/` bundled in `~/.cargo/registry/src/*/laravel-rust-0.3.*/docs/`). Do not code framework
-   APIs from memory; beta APIs move between 0.3.x releases.
+   `docs/` bundled in `~/.cargo/registry/src/*/laravel-rust-0.4.*/docs/`). Do not code framework
+   APIs from memory; beta APIs move between 0.4.x releases.
 6. **No silent behavior changes**: env var renames, validation status changes, CORS scope
    changes, or rate-limit activation must be called out and tested; preserve legacy names
    wherever production may still set them.
@@ -336,7 +336,7 @@ Tasks:
    saved as a fixture under `tests/fixtures/` for later parity checks.
 2. Audit every environment variable used in production (systemd unit/drop-in, compose/deploy
    files, `.env` shape) and list the exact names the running service reads.
-3. Inspect the pinned `laravel-rust 0.3.x` crate docs (`docs/` in the registry source) and the
+3. Inspect the pinned `laravel-rust 0.4.x` crate docs (`docs/` in the registry source) and the
    reference repos' `Cargo.toml` / `src/app.rs` / `src/config/` / `src/testing.rs`.
 4. Spike/verify the framework capabilities this migration depends on:
    - custom error type + renderer for the legacy JSON envelope and status mapping, including
@@ -648,7 +648,7 @@ Do not claim completion from compilation alone; include actual command output in
 8. **External tools**: yt-dlp, pinterest-dl, python/Playwright paths are hard-coded under
    `/home/code/...`; production host may differ. Make configurable with legacy fallbacks; audit
    `sh -c` usage in `pinterest.rs` for input safety; preserve runtime image dependencies.
-9. **Framework beta drift**: `laravel-rust 0.3.x` is pre-1.0; pin the version, read the crate's
+9. **Framework beta drift**: `laravel-rust 0.4.x` is pre-1.0; pin the version, read the crate's
    bundled docs, and re-verify signatures before each phase. Do not copy APIs from `main`.
 10. **Large surface / regression risk**: 83 endpoints, many upstream-dependent. Use the wire
     fixtures + slice-by-slice ports + branch isolation; production deploy only after full suite.

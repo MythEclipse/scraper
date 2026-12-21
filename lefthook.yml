@@ -10,32 +10,32 @@
 # release tool tagged a commit the server had not received yet and the tag was
 # rejected with `missing necessary objects`.
 pre-commit:
-  commands:
-    fmt:
-      # Formatting is cheap and mechanical, so fix it rather than report it.
-      # `--check` would fail a commit over whitespace the author cannot see.
-      glob: "*.rs"
-      run: cargo fmt --all
-      stage_fixed: true
+    commands:
+        fmt:
+            # Formatting is cheap and mechanical, so fix it rather than report it.
+            # `--check` would fail a commit over whitespace the author cannot see.
+            glob: '*.rs'
+            run: cargo fmt --all
+            stage_fixed: true
 
-    clippy:
-      # Check the same workspace, features, and warning policy as CI.
-      glob: "*.rs"
-      run: cargo clippy --all-targets --all-features --locked -- -D warnings
+        clippy:
+            # Check the same workspace, features, and warning policy as CI.
+            glob: '*.rs'
+            run: cargo clippy --all-targets --all-features --locked -- -D warnings
 
 pre-push:
-  commands:
-    test:
-      # Unit and integration tests before anything leaves the machine. Slower
-      # than clippy, which is why it sits here and not in pre-commit.
-      run: cargo test --locked
+    commands:
+        test:
+            # Unit and integration tests before anything leaves the machine. Slower
+            # than clippy, which is why it sits here and not in pre-commit.
+            run: cargo test --locked
 
-    bump:
-      # The bump commit is created during this hook, so the current push ref is
-      # already fixed and cannot include it. Stop once; the next `git push` sends
-      # the new bump commit instead of silently publishing the old version.
-      #
-      # This is why `git push` appears to fail the first time. It is by design:
-      # a version left uncommitted would ship the old number and leave dirt for
-      # the next push to bump again from a stale base.
-      run: node scripts/bump-version.mjs --block-push-after-bump
+        bump:
+            # The bump commit is created during this hook, so the current push ref is
+            # already fixed and cannot include it. Stop once; the next `git push` sends
+            # the new bump commit instead of silently publishing the old version.
+            #
+            # This is why `git push` appears to fail the first time. It is by design:
+            # a version left uncommitted would ship the old number and leave dirt for
+            # the next push to bump again from a stale base.
+            run: node scripts/bump-version.mjs --block-push-after-bump
