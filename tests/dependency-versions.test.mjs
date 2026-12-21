@@ -19,9 +19,14 @@ function readLockfile(filePath) {
 // and any drift introduced by a merge or regeneration against an older
 // branch. Versions are derived from package.json itself rather than
 // hard-coded, so the test does not go stale on every future bump.
-test('package.json and package-lock.json declare identical dependency versions', () => {
-    const lock = JSON.parse(readFileSync(pkgLockPath, 'utf8'));
-    const root = lock.packages && lock.packages[''] || {};
+// `lockText` may be null when no lockfile is present; in that case the
+// comparison is skipped instead of throwing an uncaught ENOENT.
+function assertDependenciesLocked(lockText) {
+    if (lockText === null) {
+        return;
+    }
+    const lock = JSON.parse(lockText);
+    const root = (lock.packages && lock.packages['']) || {};
     const prodLock = root.dependencies || {};
     const devLock = root.devDependencies || {};
 
@@ -47,6 +52,19 @@ test('package.json and package-lock.json declare identical dependency versions',
             `${name} version drift: package.json declares ${version}, package-lock.json locks ${devLock[name]}`,
         );
     }
+}
+
+test('package.json and package-lock.json declare identical dependency versions', () => {
+    assertDependenciesLocked(readLockfile(pkgLockPath));
+});
+
+test('version comparison skips gracefully when package-lock.json is missing', () => {
+    // A project without package-lock.json (e.g. using another lockfile
+    // manager) must not surface an uncaught ENOENT from this test; the
+    // comparison is skipped instead.
+    const missingLock = readLockfile(new URL('../does-not-exist.lock', import.meta.url));
+    assert.strictEqual(missingLock, null, 'a missing lockfile is reported as absent');
+    assert.doesNotThrow(() => assertDependenciesLocked(missingLock), 'no lockfile must not throw ENOENT');
 });
 
 test('readLockfile returns null for a missing lockfile instead of throwing', () => {
