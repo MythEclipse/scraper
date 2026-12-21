@@ -119,7 +119,13 @@ fn render_mast(snapshot: &StatusResponse) -> String {
     format!(
         r##"<header class="masthead">
   <div class="mast-copy">
-    <p class="kicker">Scraper API <span>·</span> v{version} <span>·</span> {env}</p>
+    <div class="brand-lockup">
+      <img src="/favicon.svg" alt="Scraper API pixel logo" width="40" height="40" class="brand-mark" />
+      <div class="brand-meta">
+        <span class="brand-name">SCRAPER<span>API</span></span>
+        <p class="kicker">v{version} <span>·</span> {env}</p>
+      </div>
+    </div>
     <h1>Every endpoint,<br />one live pulse.</h1>
     <p class="tagline">Anime, comics, social media, media downloads, and everyday utilities — scraped behind one API and monitored here, endpoint by endpoint.</p>
     <div class="verdict overall-{overall}" id="overall"><span class="pulse" aria-hidden="true"></span><span id="overall-text">{status_text}</span></div>
@@ -451,10 +457,36 @@ const PAGE_HEAD: &str = r##"<!doctype html>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="color-scheme" content="dark" />
-<meta name="description" content="Scraper API — public statistics and per-endpoint status monitor." />
-<title>Scraper API — Live status</title>
+<meta name="theme-color" content="#04070b" />
+<meta name="description" content="Scraper API — multi-source API for anime, comics, social media, media downloads, and utilities with live per-endpoint monitoring and public statistics." />
+<meta name="keywords" content="scraper api, live status monitor, anime api, comic api, media downloader api, rust api, openapi" />
+<meta name="author" content="Asep Haryana Saputra" />
+<meta name="robots" content="index, follow, max-image-preview:large" />
+<link rel="canonical" href="https://scraper.asepharyana.my.id/" />
+<title>Scraper API — Live Status &amp; Endpoint Monitor</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 <link rel="icon" href="/favicon.ico" sizes="any" />
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
+<link rel="manifest" href="/site.webmanifest" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Scraper API" />
+<meta property="og:locale" content="en_US" />
+<meta property="og:title" content="Scraper API — Live Status &amp; Endpoint Monitor" />
+<meta property="og:description" content="Anime, comics, social media, media downloads, and everyday utilities — scraped behind one API and monitored live, endpoint by endpoint." />
+<meta property="og:url" content="https://scraper.asepharyana.my.id/" />
+<meta property="og:image" content="https://scraper.asepharyana.my.id/og-image.png" />
+<meta property="og:image:type" content="image/png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="Scraper API pixelated mission-control live monitor banner" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="Scraper API — Live Status &amp; Endpoint Monitor" />
+<meta name="twitter:description" content="Anime, comics, social media, media downloads, and everyday utilities — scraped behind one API and monitored live." />
+<meta name="twitter:image" content="https://scraper.asepharyana.my.id/og-image.png" />
+<meta name="twitter:image:alt" content="Scraper API pixelated mission-control live monitor banner" />
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebAPI","name":"Scraper API","url":"https://scraper.asepharyana.my.id/","documentation":"https://scraper.asepharyana.my.id/docs","description":"Multi-source API for anime, comics, social media, media downloads, and everyday utilities with live per-endpoint monitoring.","logo":"https://scraper.asepharyana.my.id/icon-512.png","provider":{"@type":"Person","name":"Asep Haryana Saputra","url":"https://scraper.asepharyana.my.id/"}}
+</script>
 <style>
 :root {
   --void: #04070b;
@@ -494,8 +526,9 @@ body {
 body::before {
   content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background:
-    radial-gradient(1100px 640px at 78% -12%, rgba(63, 224, 196, .07), transparent 60%),
-    radial-gradient(900px 520px at 4% 108%, rgba(255, 180, 84, .045), transparent 60%),
+    repeating-linear-gradient(to bottom, rgba(255, 255, 255, .012) 0 1px, transparent 1px 4px),
+    radial-gradient(1100px 640px at 78% -12%, rgba(63, 224, 196, .08), transparent 60%),
+    radial-gradient(900px 520px at 4% 108%, rgba(255, 180, 84, .05), transparent 60%),
     linear-gradient(180deg, transparent 62%, rgba(4, 7, 11, .92));
 }
 a { color: var(--signal); text-decoration: none; }
@@ -509,9 +542,23 @@ a:hover { text-decoration: underline; }
   display: flex; flex-direction: column; align-items: stretch; gap: 26px;
 }
 .mast-copy { min-width: 0; }
+.brand-lockup {
+  display: inline-flex; align-items: center; gap: 14px; margin-bottom: 6px;
+}
+.brand-mark {
+  width: 40px; height: 40px; display: block; flex: 0 0 auto;
+  image-rendering: pixelated; image-rendering: crisp-edges;
+  filter: drop-shadow(0 0 10px rgba(63, 224, 196, .28));
+}
+.brand-meta { display: flex; flex-direction: column; gap: 2px; }
+.brand-name {
+  font-family: var(--mono); font-size: 13px; font-weight: 700;
+  letter-spacing: .24em; color: var(--ink); line-height: 1;
+}
+.brand-name span { color: var(--signal); margin-left: 6px; }
 .kicker {
-  margin: 0; font-family: var(--mono); font-size: 11px; letter-spacing: .26em;
-  text-transform: uppercase; color: var(--muted);
+  margin: 0; font-family: var(--mono); font-size: 11px; letter-spacing: .22em;
+  text-transform: uppercase; color: var(--muted); line-height: 1.2;
 }
 .kicker span { color: var(--faint); }
 h1 {
@@ -525,7 +572,7 @@ h1 {
   margin-top: 22px; display: inline-flex; align-items: center; gap: 10px;
   font-size: 14px; font-weight: 600; letter-spacing: .005em; color: var(--muted);
 }
-.verdict .pulse { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.verdict .pulse { width: 8px; height: 8px; border-radius: 0; background: currentColor; }
 .overall-ok { color: var(--ok); }
 .overall-warn { color: var(--warn); }
 .overall-error { color: var(--error); }
@@ -593,7 +640,7 @@ h1 {
 }
 .fact b { color: var(--ink); font-weight: 500; }
 .fact-live::before {
-  content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%;
+  content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 0;
   background: var(--ok); margin-right: 6px; vertical-align: 1px;
   box-shadow: 0 0 8px rgba(63, 224, 196, .7);
 }
@@ -627,7 +674,7 @@ h2 { margin: 0; font-size: clamp(1.15rem, 2vw, 1.5rem); letter-spacing: -.015em;
 }
 .filter:hover { color: var(--ink); }
 .filter.active { color: var(--ink); border-bottom-color: var(--signal); }
-.filter .fdot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.filter .fdot { width: 6px; height: 6px; border-radius: 0; background: currentColor; }
 .filter[data-filter="all"] .fdot { display: none; }
 .filter[data-filter="error"] .fdot { color: var(--error); }
 .filter[data-filter="warn"] .fdot { color: var(--warn); }
@@ -704,7 +751,7 @@ tr.hidden { display: none; }
   display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono);
   font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .1em;
 }
-.pill .dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.pill .dot { width: 6px; height: 6px; border-radius: 0; background: currentColor; }
 .pill-ok { color: var(--ok); }
 .pill-warn { color: var(--warn); }
 .pill-error { color: var(--error); }
@@ -752,8 +799,8 @@ footer code { font-family: var(--mono); color: var(--muted); }
 "##;
 
 const PAGE_FOOT: &str = r##"<footer>
-  <span>Scraper API — <code>Rust</code> + <code>Axum</code>. Counters are kept in-process and flushed to Redis every second, so totals survive a restart.</span>
-  <span>Auto-refresh 5s · <a href="/api/status">status JSON</a></span>
+  <span style="display:inline-flex;align-items:center;gap:8px;"><img src="/favicon.svg" alt="" width="16" height="16" style="image-rendering:pixelated;display:block;" />Scraper API — <code>Rust</code> + <code>Laravel Rust</code>. Counters are kept in-process and flushed to Redis every second, so totals survive a restart.</span>
+  <span>Auto-refresh 5s · <a href="/api/status">status JSON</a> · <a href="/sitemap.xml">sitemap</a></span>
 </footer>
 <script>
 (function () {
@@ -809,11 +856,11 @@ const PAGE_FOOT: &str = r##"<footer>
         p.x += p.vx * speed; p.y += p.vy * speed;
         if (p.x < 0) p.x += 1; if (p.x > 1) p.x -= 1;
         if (p.y < 0) p.y += 1; if (p.y > 1) p.y -= 1;
-        var rad = p.r * p.z * (1 + load * 0.8);
-        ctx.beginPath();
-        ctx.arc(p.x * W, p.y * H, rad, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(" + tint[0] + "," + tint[1] + "," + tint[2] + "," + (0.05 + p.z * 0.1) + ")";
-        ctx.fill();
+        var sz = Math.max(2, Math.round(p.r * p.z * (1.8 + load * 1.4)));
+        var px = Math.round((p.x * W) / 4) * 4;
+        var py = Math.round((p.y * H) / 4) * 4;
+        ctx.fillStyle = "rgba(" + tint[0] + "," + tint[1] + "," + tint[2] + "," + (0.06 + p.z * 0.12) + ")";
+        ctx.fillRect(px, py, sz, sz);
       }
       var glow = ctx.createRadialGradient(W * 0.76, H * 0.14, 0, W * 0.76, H * 0.14, Math.max(W, H) * 0.55);
       glow.addColorStop(0, "rgba(" + tint[0] + "," + tint[1] + "," + tint[2] + ",0.05)");

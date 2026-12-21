@@ -315,6 +315,31 @@ pub fn routes(route: &mut Router) {
 
     route.get("/api-docs/openapi.json", docs::openapi_json);
     route.get("/docs", docs::swagger_ui);
+    route.get(
+        "/og-image.png",
+        crate::features::dashboard::branding::og_image,
+    );
+    route.get(
+        "/apple-touch-icon.png",
+        crate::features::dashboard::branding::apple_touch_icon,
+    );
+    route.get(
+        "/icon-192.png",
+        crate::features::dashboard::branding::icon_192,
+    );
+    route.get(
+        "/icon-512.png",
+        crate::features::dashboard::branding::icon_512,
+    );
+    route.get(
+        "/site.webmanifest",
+        crate::features::dashboard::branding::manifest,
+    );
+    route.get("/robots.txt", crate::features::dashboard::branding::robots);
+    route.get(
+        "/sitemap.xml",
+        crate::features::dashboard::branding::sitemap,
+    );
     route.get("/api/version", async || {
         Json(serde_json::json!({ "laravel": laravel::VERSION }))
     });

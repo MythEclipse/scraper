@@ -274,6 +274,79 @@ async fn homepage_declares_the_icon_it_serves(
     let body = get(&app, "/").await.text();
     assert!(body.contains("rel=\"icon\" href=\"/favicon.svg\""));
     assert!(body.contains("rel=\"icon\" href=\"/favicon.ico\""));
+    assert!(body.contains("rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\""));
+    assert!(body.contains("rel=\"manifest\" href=\"/site.webmanifest\""));
+    assert!(body.contains(
+        "property=\"og:image\" content=\"https://scraper.asepharyana.my.id/og-image.png\""
+    ));
+    assert!(body.contains("name=\"twitter:card\" content=\"summary_large_image\""));
+    assert!(body.contains("application/ld+json"));
+    assert!(body.contains("rel=\"canonical\" href=\"https://scraper.asepharyana.my.id/\""));
+    Ok(())
+}
+
+#[laravel::test]
+async fn pixelated_branding_and_seo_assets_are_served(
+    app: Application,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let svg = get(&app, "/favicon.svg").await;
+    assert_eq!(svg.status(), StatusCode::OK);
+    assert!(svg.text().contains("crispEdges"));
+
+    for path in [
+        "/og-image.png",
+        "/apple-touch-icon.png",
+        "/icon-192.png",
+        "/icon-512.png",
+    ] {
+        let response = get(&app, path).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path} must return 200");
+        assert!(
+            response
+                .header("content-type")
+                .unwrap_or_default()
+                .starts_with("image/png"),
+            "{path} has wrong content type"
+        );
+        assert!(
+            response.bytes().starts_with(b"\x89PNG\r\n\x1a\n"),
+            "{path} is not a valid PNG"
+        );
+    }
+
+    let manifest = get(&app, "/site.webmanifest").await;
+    assert_eq!(manifest.status(), StatusCode::OK);
+    assert!(manifest.text().contains("Scraper API"));
+
+    let robots = get(&app, "/robots.txt").await;
+    assert_eq!(robots.status(), StatusCode::OK);
+    assert!(
+        robots
+            .text()
+            .contains("Sitemap: https://scraper.asepharyana.my.id/sitemap.xml")
+    );
+
+    let sitemap = get(&app, "/sitemap.xml").await;
+    assert_eq!(sitemap.status(), StatusCode::OK);
+    assert!(
+        sitemap
+            .text()
+            .contains("<loc>https://scraper.asepharyana.my.id/</loc>")
+    );
+
+    let json = get_json(&app, "/api/status").await?;
+    for path in [
+        "GET /og-image.png",
+        "GET /apple-touch-icon.png",
+        "GET /site.webmanifest",
+        "GET /robots.txt",
+        "GET /sitemap.xml",
+    ] {
+        assert!(
+            find_endpoint(&json, path).is_none(),
+            "{path} should not be counted as API traffic"
+        );
+    }
     Ok(())
 }
 

@@ -8,6 +8,7 @@
 //!
 //! The model and the OpenAPI-derived catalog live in [`snapshot`], the one
 //! neutral support module both data endpoints share.
+pub mod branding;
 pub mod favicon_ico;
 pub mod favicon_svg;
 pub mod homepage;

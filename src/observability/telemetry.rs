@@ -373,6 +373,13 @@ pub fn is_dashboard_path(path: &str) -> bool {
         || path.starts_with("/docs")
         || path == "/favicon.svg"
         || path == "/favicon.ico"
+        || path == "/og-image.png"
+        || path == "/apple-touch-icon.png"
+        || path == "/icon-192.png"
+        || path == "/icon-512.png"
+        || path == "/site.webmanifest"
+        || path == "/robots.txt"
+        || path == "/sitemap.xml"
 }
 
 /// Count one request in the last-minute throughput ring.
