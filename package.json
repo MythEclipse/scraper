@@ -19,15 +19,15 @@
         "check:fix": "vp check --fix"
     },
     "dependencies": {
-        "@inertiajs/react": "^3.11.0",
-        "@inertiajs/vite": "^3.11.0",
-        "@tailwindcss/vite": "^4.3.3",
-        "@types/react": "^19.3.0",
+        "@inertiajs/react": "^3.12.0",
+        "@inertiajs/vite": "^3.12.0",
+        "@tailwindcss/vite": "^4.3.5",
+        "@types/react": "^19.3.4",
         "@types/react-dom": "^19.3.0",
-        "@vitejs/plugin-react": "^6.1.1",
-        "react": "^19.3.0",
-        "react-dom": "^19.3.0",
-        "tailwindcss": "^4.3.3",
+        "@vitejs/plugin-react": "^6.3.1",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1",
+        "tailwindcss": "^4.3.5",
         "typescript": "^5.9.3",
         "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4000"
     },
