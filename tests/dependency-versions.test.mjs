@@ -3,9 +3,7 @@ import assert from 'node:assert';
 import { readFileSync, existsSync } from 'node:fs';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-
 const pkgLockPath = new URL('../package-lock.json', import.meta.url);
-const bunLockPath = new URL('../bun.lock', import.meta.url);
 
 // Read a lockfile only when it exists so a missing lockfile (e.g. a project
 // using a different lockfile manager) is skipped gracefully instead of
@@ -14,37 +12,40 @@ function readLockfile(filePath) {
     return existsSync(filePath) ? readFileSync(filePath, 'utf8') : null;
 }
 
-const lock = readLockfile(pkgLockPath);
-const bunLock = readLockfile(bunLockPath);
+// Every dependency/override declared in package.json must be locked in
+// package-lock.json at the identical version range. This is the regression
+// guard for dependency bumps: it catches a bump that was declared in
+// package.json but not reflected in the lockfile (which breaks `npm ci`),
+// and any drift introduced by a merge or regeneration against an older
+// branch. Versions are derived from package.json itself rather than
+// hard-coded, so the test does not go stale on every future bump.
+test('package.json and package-lock.json declare identical dependency versions', () => {
+    const lock = JSON.parse(readFileSync(pkgLockPath, 'utf8'));
+    const root = lock.packages && lock.packages[''] || {};
+    const prodLock = root.dependencies || {};
+    const devLock = root.devDependencies || {};
 
-test('package.json declares the intended dependency versions', () => {
-    assert.strictEqual(
-        pkg.dependencies.tailwindcss,
-        '^4.3.5',
-        'tailwindcss should be ^4.3.5 (completed dependabot bump, not left at ^4.3.3)',
-    );
-    assert.strictEqual(
-        pkg.dependencies.typescript,
-        '^5.9.3',
-        'typescript should stay on the known-good ^5.9.3, not an unverified major jump',
-    );
-});
-
-test('package.json does not contain reverted/unsupported versions', () => {
-    assert.notStrictEqual(pkg.dependencies.tailwindcss, '^4.3.3');
-    assert.notStrictEqual(pkg.dependencies.typescript, '^7.1.2');
-});
-
-test('lockfiles do not reference the reverted TypeScript 7.x', () => {
-    if (lock !== null) {
-        assert.ok(!lock.includes('typescript@7.1.2'), 'package-lock.json must not reference typescript@7.1.2');
+    for (const [name, version] of Object.entries(pkg.dependencies || {})) {
         assert.ok(
-            !lock.includes('@typescript/typescript-aix-ppc64@7.1.2'),
-            'package-lock.json must not contain orphaned typescript 7.1.2 platform binaries',
+            name in prodLock,
+            `${name} is declared as a dependency in package.json but missing from package-lock.json`,
+        );
+        assert.strictEqual(
+            prodLock[name],
+            version,
+            `${name} version drift: package.json declares ${version}, package-lock.json locks ${prodLock[name]}`,
         );
     }
-    if (bunLock !== null) {
-        assert.ok(!bunLock.includes('typescript@7.1.2'), 'bun.lock must not reference typescript@7.1.2');
+    for (const [name, version] of Object.entries(pkg.devDependencies || {})) {
+        assert.ok(
+            name in devLock,
+            `${name} is declared as a devDependency in package.json but missing from package-lock.json`,
+        );
+        assert.strictEqual(
+            devLock[name],
+            version,
+            `${name} version drift: package.json declares ${version}, package-lock.json locks ${devLock[name]}`,
+        );
     }
 });
 
