@@ -1,9 +1,9 @@
 {
-  "images": [
-    {
-      "package": "scraper",
-      "context": ".",
-      "file": "Dockerfile"
-    }
-  ]
+    "images": [
+        {
+            "package": "scraper",
+            "context": ".",
+            "file": "Dockerfile"
+        }
+    ]
 }

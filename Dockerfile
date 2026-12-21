@@ -73,6 +73,8 @@ RUN mkdir -p src \
  && cargo fetch --locked
 
 COPY src ./src
+COPY build.rs ./build.rs
+COPY database ./database
 
 # --locked: refuse to touch Cargo.lock, matching CI exactly.
 # --release: opt-level 3 + fat LTO + codegen-units 1 + strip, as Cargo.toml asks.

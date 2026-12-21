@@ -315,4 +315,7 @@ pub fn routes(route: &mut Router) {
 
     route.get("/api-docs/openapi.json", docs::openapi_json);
     route.get("/docs", docs::swagger_ui);
+    route.get("/api/version", async || {
+        Json(serde_json::json!({ "laravel": laravel::VERSION }))
+    });
 }

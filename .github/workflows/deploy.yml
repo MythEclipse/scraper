@@ -1,226 +1,241 @@
 name: Deploy Scraper
 
 on:
-  push:
-    branches: [main]
-  workflow_dispatch:
+    push:
+        branches: [main]
+    workflow_dispatch:
 
 concurrency:
-  group: scraper-deploy
-  cancel-in-progress: false
+    group: scraper-deploy
+    cancel-in-progress: false
 
 permissions:
-  contents: read
+    contents: read
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      - name: Clippy
-        run: cargo clippy --all-targets --all-features --locked -- -D warnings
-
-      - name: Documentation
+    test:
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        services:
+            postgres:
+                image: postgres:18-alpine
+                env:
+                    POSTGRES_PASSWORD: password
+                    POSTGRES_DB: laravel
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd "pg_isready -U postgres"
+                    --health-interval 5s
+                    --health-timeout 5s
+                    --health-retries 10
         env:
-          RUSTDOCFLAGS: "-D warnings"
-        run: cargo doc --all-features --no-deps --locked
+            DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/laravel
+        steps:
+            - uses: actions/checkout@v7
 
-      # Assert the suite actually ran: `cargo test` exits 0 when a target has
-      # zero tests, so a green run proves nothing without the count assertion.
-      - name: Test
-        run: |
-          set -o pipefail
-          cargo test --locked --all-features 2>&1 | tee /tmp/test.log
-          grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/test.log \
-            || { echo "FAIL: expected at least one passing test"; exit 1; }
+            - name: Install Rust toolchain
+              uses: dtolnay/rust-toolchain@stable
+              with:
+                  components: rustfmt, clippy
 
-      # The binary is COMPILED HERE, not on the VPS.
-      #
-      # The crate links dynamically against libssl.so.3 and libc.so.6. The
-      # production host is Ubuntu 26.04 (glibc 2.43); ubuntu-latest is 24.04
-      # (glibc 2.39) today. That direction is safe — glibc is backward
-      # compatible, so a binary built against 2.39 runs on 2.43 — which the old
-      # comment had backwards when it dismissed a runner artifact as "only a
-      # guess".
-      #
-      # Building here also stops the release dir from carrying a target/ tree:
-      # it was 1014M of the 1016M release, for a 25M binary.
-      - name: Build release binary
-        run: cargo build --release --locked
+            - uses: Swatinem/rust-cache@v2
 
-      - name: Smoke-test the artifact
-        run: |
-          set -euo pipefail
-          BIN=target/release/scraper
-          test -x "$BIN"
-          # Prove the binary this runner produced actually executes on the
-          # production OS. If glibc ever goes the other way, this fails here
-          # rather than as a failed execve on the VPS after the symlink flip.
-          ldd "$BIN"
-          "$BIN" --version || true
-          mkdir -p payload
-          cp "$BIN" payload/scraper
-          # Read at runtime by the Playwright fallback, so it must travel too.
-          cp scrape_media.py payload/scrape_media.py
-          # MiniJinja views are runtime files (APP_BASE_PATH/resources/views).
-          cp -r resources payload/resources
-          tar -C payload -czf payload.tar.gz .
-          # The host verifies this before it unpacks anything, so a truncated
-          # download or an HTML error page cannot reach the release dir.
-          sha256sum payload.tar.gz | cut -d' ' -f1 > payload.sha256
-          ls -l payload.tar.gz payload.sha256
-          cat payload.sha256
+            - name: Check formatting
+              run: cargo fmt --all -- --check
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: scraper-release
-          path: |
-            payload.tar.gz
-            payload.sha256
-          retention-days: 7
+            - name: Clippy
+              run: cargo clippy --all-targets --all-features --locked -- -D warnings
 
-  deploy:
-    needs: test
-    runs-on: ubuntu-latest
-    # `github.ref`, NOT `event_name`. A manual `workflow_dispatch` RUNS THIS FILE
-    # FROM THE DISPATCHED REF and DOES receive the repository secrets, so an
-    # event-based gate would still let a dispatch aimed at a branch deploy that
-    # branch's `github.sha`. Verified on mcpedia on 2026-10-17.
-    if: ${{ github.ref == 'refs/heads/main' }}
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      # Required to mint the token the VPS uses to download its own artifact.
-      actions: read
-    steps:
-      # The deploy script is shipped from THIS checkout of the commit being
-      # released, never read from the running payload on the host.
-      - uses: actions/checkout@v7
+            - name: Documentation
+              env:
+                  RUSTDOCFLAGS: '-D warnings'
+              run: cargo doc --all-features --no-deps --locked
 
-      # The artifact is addressed by id, not by name-and-latest: a concurrent
-      # run would otherwise hand the host the wrong build.
-      - name: Resolve the artifact id
-        id: artifact
-        run: |
-          set -euo pipefail
-          response="$(curl --fail --silent --show-error \
-            --retry 3 --retry-delay 2 --retry-all-errors \
-            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts")"
-          id="$(printf '%s' "$response" \
-            | jq -r '.artifacts[] | select(.name=="scraper-release") | .id' | head -1)"
-          [ -n "$id" ] || { echo "no scraper-release artifact on this run"; exit 1; }
-          echo "id=$id" >> "$GITHUB_OUTPUT"
-          echo "artifact $id"
+            # Assert the suite actually ran: `cargo test` exits 0 when a target has
+            # zero tests, so a green run proves nothing without the count assertion.
+            - name: Test
+              run: |
+                  set -o pipefail
+                  cargo test --locked --all-features 2>&1 | tee /tmp/test.log
+                  grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/test.log \
+                    || { echo "FAIL: expected at least one passing test"; exit 1; }
 
-      - name: Setup SSH
-        env:
-          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-        run: |
-          mkdir -p ~/.ssh
-          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
-          sed -i 's/\r$//' ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          ssh-keygen -y -f ~/.ssh/id_ed25519 >/dev/null 2>&1 || { echo "SSH key invalid"; exit 1; }
-          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+            # The binary is COMPILED HERE, not on the VPS.
+            #
+            # The crate links dynamically against libssl.so.3 and libc.so.6. The
+            # production host is Ubuntu 26.04 (glibc 2.43); ubuntu-latest is 24.04
+            # (glibc 2.39) today. That direction is safe — glibc is backward
+            # compatible, so a binary built against 2.39 runs on 2.43 — which the old
+            # comment had backwards when it dismissed a runner artifact as "only a
+            # guess".
+            #
+            # Building here also stops the release dir from carrying a target/ tree:
+            # it was 1014M of the 1016M release, for a 25M binary.
+            - name: Build release binary
+              run: cargo build --release --locked
 
-      # Nothing is UPLOADED to the host any more. The runner only ships two
-      # small files as command-channel stdin — the 18 KB deploy script and the
-      # token — and the host then PULLS the 22 MB payload from GitHub itself.
-      #
-      # This direction is the whole point: a runner→host upload of the binary
-      # (scp) stalled for 19 minutes, and a runner→our-uploader POST sat for 11
-      # minutes on the same 8.5 MB file that takes 16 s from elsewhere. GitHub
-      # artifact storage is already reachable from both ends, so the transfer
-      # that was failing is simply gone.
-      #
-      # Both files arrive on stdin rather than argv: an argument is visible to
-      # every other user in `ps` for the life of the process.
-      - name: Ship the deploy script and token
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
-            'umask 077; cat > /tmp/scraper-deploy.sh' < scripts/deploy-direct.sh
-          printf '%s' "$GH_TOKEN" | ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
-            'umask 077; cat > /tmp/scraper-gh-token'
+            - name: Smoke-test the artifact
+              run: |
+                  set -euo pipefail
+                  BIN=target/release/scraper
+                  test -x "$BIN"
+                  # Prove the binary this runner produced actually executes on the
+                  # production OS. If glibc ever goes the other way, this fails here
+                  # rather than as a failed execve on the VPS after the symlink flip.
+                  ldd "$BIN"
+                  "$BIN" --version || true
+                  mkdir -p payload
+                  cp "$BIN" payload/scraper
+                  # Read at runtime by the Playwright fallback, so it must travel too.
+                  cp scrape_media.py payload/scrape_media.py
+                  # MiniJinja views are runtime files (APP_BASE_PATH/resources/views).
+                  cp -r resources payload/resources
+                  tar -C payload -czf payload.tar.gz .
+                  # The host verifies this before it unpacks anything, so a truncated
+                  # download or an HTML error page cannot reach the release dir.
+                  sha256sum payload.tar.gz | cut -d' ' -f1 > payload.sha256
+                  ls -l payload.tar.gz payload.sha256
+                  cat payload.sha256
 
-      - name: Deploy on the VPS
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-          ARTIFACT_ID: ${{ steps.artifact.outputs.id }}
-          REPO: ${{ github.repository }}
-          DEPLOY_SHA: ${{ github.sha }}
-          DEPLOY_REF: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" bash -s -- \
-            "$ARTIFACT_ID" "$REPO" "$DEPLOY_SHA" "$DEPLOY_REF" <<'REMOTE'
-          set -Eeuo pipefail
-          artifact="$1"; repo="$2"; sha="$3"; ref="$4"
-          work=/tmp/scraper-payload
-          stage=/tmp/scraper-artifact
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: scraper-release
+                  path: |
+                      payload.tar.gz
+                      payload.sha256
+                  retention-days: 7
 
-          rm -rf "$work" "$stage" /tmp/scraper-payload.zip
-          mkdir -p "$work" "$stage"
+    deploy:
+        needs: test
+        runs-on: ubuntu-latest
+        # `github.ref`, NOT `event_name`. A manual `workflow_dispatch` RUNS THIS FILE
+        # FROM THE DISPATCHED REF and DOES receive the repository secrets, so an
+        # event-based gate would still let a dispatch aimed at a branch deploy that
+        # branch's `github.sha`. Verified on mcpedia on 2026-10-17.
+        if: ${{ github.ref == 'refs/heads/main' }}
+        timeout-minutes: 30
+        permissions:
+            contents: read
+            # Required to mint the token the VPS uses to download its own artifact.
+            actions: read
+        steps:
+            # The deploy script is shipped from THIS checkout of the commit being
+            # released, never read from the running payload on the host.
+            - uses: actions/checkout@v7
 
-          # `-L` matters: the artifact endpoint answers 302 to a signed storage
-          # URL, so without it curl writes an empty redirect body.
-          curl -L --fail --silent --show-error \
-            --retry 3 --retry-delay 2 --retry-all-errors \
-            --max-time 300 --connect-timeout 20 \
-            -H "Authorization: Bearer $(cat /tmp/scraper-gh-token)" \
-            -H "Accept: application/vnd.github+json" \
-            -o /tmp/scraper-payload.zip \
-            "https://api.github.com/repos/${repo}/actions/artifacts/${artifact}/zip"
+            # The artifact is addressed by id, not by name-and-latest: a concurrent
+            # run would otherwise hand the host the wrong build.
+            - name: Resolve the artifact id
+              id: artifact
+              run: |
+                  set -euo pipefail
+                  response="$(curl --fail --silent --show-error \
+                    --retry 3 --retry-delay 2 --retry-all-errors \
+                    -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+                    -H "Accept: application/vnd.github+json" \
+                    "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts")"
+                  id="$(printf '%s' "$response" \
+                    | jq -r '.artifacts[] | select(.name=="scraper-release") | .id' | head -1)"
+                  [ -n "$id" ] || { echo "no scraper-release artifact on this run"; exit 1; }
+                  echo "id=$id" >> "$GITHUB_OUTPUT"
+                  echo "artifact $id"
 
-          unzip -q /tmp/scraper-payload.zip -d "$stage"
+            - name: Setup SSH
+              env:
+                  SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+                  VPS_HOST: ${{ secrets.VPS_HOST }}
+              run: |
+                  mkdir -p ~/.ssh
+                  printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+                  sed -i 's/\r$//' ~/.ssh/id_ed25519
+                  chmod 600 ~/.ssh/id_ed25519
+                  ssh-keygen -y -f ~/.ssh/id_ed25519 >/dev/null 2>&1 || { echo "SSH key invalid"; exit 1; }
+                  ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
 
-          expected="$(tr -d '[:space:]' < "$stage/payload.sha256")"
-          actual="$(sha256sum "$stage/payload.tar.gz" | cut -d' ' -f1)"
-          [ "$actual" = "$expected" ] \
-            || { echo "payload digest mismatch: got $actual want $expected"; exit 1; }
+            # Nothing is UPLOADED to the host any more. The runner only ships two
+            # small files as command-channel stdin — the 18 KB deploy script and the
+            # token — and the host then PULLS the 22 MB payload from GitHub itself.
+            #
+            # This direction is the whole point: a runner→host upload of the binary
+            # (scp) stalled for 19 minutes, and a runner→our-uploader POST sat for 11
+            # minutes on the same 8.5 MB file that takes 16 s from elsewhere. GitHub
+            # artifact storage is already reachable from both ends, so the transfer
+            # that was failing is simply gone.
+            #
+            # Both files arrive on stdin rather than argv: an argument is visible to
+            # every other user in `ps` for the life of the process.
+            - name: Ship the deploy script and token
+              env:
+                  VPS_HOST: ${{ secrets.VPS_HOST }}
+                  VPS_USER: ${{ secrets.VPS_USER }}
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                  set -euo pipefail
+                  ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
+                    'umask 077; cat > /tmp/scraper-deploy.sh' < scripts/deploy-direct.sh
+                  printf '%s' "$GH_TOKEN" | ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
+                    'umask 077; cat > /tmp/scraper-gh-token'
 
-          tar -C "$work" -xzf "$stage/payload.tar.gz"
-          chmod 0755 "$work/scraper"
-          ls -l "$work"
+            - name: Deploy on the VPS
+              env:
+                  VPS_HOST: ${{ secrets.VPS_HOST }}
+                  VPS_USER: ${{ secrets.VPS_USER }}
+                  ARTIFACT_ID: ${{ steps.artifact.outputs.id }}
+                  REPO: ${{ github.repository }}
+                  DEPLOY_SHA: ${{ github.sha }}
+                  DEPLOY_REF: ${{ github.ref_name }}
+              run: |
+                  set -euo pipefail
+                  ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" bash -s -- \
+                    "$ARTIFACT_ID" "$REPO" "$DEPLOY_SHA" "$DEPLOY_REF" <<'REMOTE'
+                  set -Eeuo pipefail
+                  artifact="$1"; repo="$2"; sha="$3"; ref="$4"
+                  work=/tmp/scraper-payload
+                  stage=/tmp/scraper-artifact
 
-          ARTIFACT_DIR="$work" bash /tmp/scraper-deploy.sh "$sha" "$ref"
-          REMOTE
+                  rm -rf "$work" "$stage" /tmp/scraper-payload.zip
+                  mkdir -p "$work" "$stage"
 
-      - name: Verify service state
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-        run: |
-          ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
-            "systemctl is-active scraper && systemctl show -p MainPID -p NRestarts -p ActiveEnterTimestamp -p ExecMainStartTimestamp --value scraper && readlink -f /opt/scraper/current && curl -fsS --max-time 10 http://127.0.0.1:4091/health"
+                  # `-L` matters: the artifact endpoint answers 302 to a signed storage
+                  # URL, so without it curl writes an empty redirect body.
+                  curl -L --fail --silent --show-error \
+                    --retry 3 --retry-delay 2 --retry-all-errors \
+                    --max-time 300 --connect-timeout 20 \
+                    -H "Authorization: Bearer $(cat /tmp/scraper-gh-token)" \
+                    -H "Accept: application/vnd.github+json" \
+                    -o /tmp/scraper-payload.zip \
+                    "https://api.github.com/repos/${repo}/actions/artifacts/${artifact}/zip"
 
-      # The token is the only credential this pipeline ever writes to the host,
-      # so it is removed even when the deploy failed.
-      - name: Clean up staging and the token
-        if: always()
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-        run: |
-          ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
-            'rm -rf /tmp/scraper-payload /tmp/scraper-artifact /tmp/scraper-payload.zip /tmp/scraper-deploy.sh /tmp/scraper-gh-token'
+                  unzip -q /tmp/scraper-payload.zip -d "$stage"
+
+                  expected="$(tr -d '[:space:]' < "$stage/payload.sha256")"
+                  actual="$(sha256sum "$stage/payload.tar.gz" | cut -d' ' -f1)"
+                  [ "$actual" = "$expected" ] \
+                    || { echo "payload digest mismatch: got $actual want $expected"; exit 1; }
+
+                  tar -C "$work" -xzf "$stage/payload.tar.gz"
+                  chmod 0755 "$work/scraper"
+                  ls -l "$work"
+
+                  ARTIFACT_DIR="$work" bash /tmp/scraper-deploy.sh "$sha" "$ref"
+                  REMOTE
+
+            - name: Verify service state
+              env:
+                  VPS_HOST: ${{ secrets.VPS_HOST }}
+                  VPS_USER: ${{ secrets.VPS_USER }}
+              run: |
+                  ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
+                    "systemctl is-active scraper && systemctl show -p MainPID -p NRestarts -p ActiveEnterTimestamp -p ExecMainStartTimestamp --value scraper && readlink -f /opt/scraper/current && curl -fsS --max-time 10 http://127.0.0.1:4091/health"
+
+            # The token is the only credential this pipeline ever writes to the host,
+            # so it is removed even when the deploy failed.
+            - name: Clean up staging and the token
+              if: always()
+              env:
+                  VPS_HOST: ${{ secrets.VPS_HOST }}
+                  VPS_USER: ${{ secrets.VPS_USER }}
+              run: |
+                  ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
+                    'rm -rf /tmp/scraper-payload /tmp/scraper-artifact /tmp/scraper-payload.zip /tmp/scraper-deploy.sh /tmp/scraper-gh-token'

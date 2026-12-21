@@ -18,9 +18,8 @@ path = "src/main.rs"
 
 [dependencies]
 # Laravel for Rust owns the application lifecycle, routing, config, middleware,
-# views, Redis and testing harness. `inertia`/database drivers are not needed by
-# this API-only service.
-laravel-rust = { version = "0.4", default-features = false, features = ["minijinja", "redis", "opentelemetry"] }
+# views, database, queues, Redis and testing harness.
+laravel-rust = { version = "0.4", features = ["database-postgres", "redis", "sqs", "opentelemetry"] }
 mimalloc = { version = "0.1.52", default-features = false }
 
 axum = { version = "0.8.9", features = ["multipart", "macros"] }
