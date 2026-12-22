@@ -1,8 +1,8 @@
-# Unreleased
 
-### Features
+### Bug Fixes
 
-* **starter:** complete the Laravel for Rust starter files (AGENTS.md, agent skills, database, console, events, listeners, models, HTTP handlers/middleware, web/channels routes, resources, frontend tooling) and upgrade to laravel-rust 0.4
+* **ci:** ignore `.github/**` in `vp fmt` so the synced workflow files stop failing `npm run check` (`e832490`)
+* **deps:** override `minimatch` to 11.0.21 so nodemon's `^10.2.1` range resolves past GHSA-c859-jr93-m5j4 (`62f2e83`)
 
 # [1.3.0](https://github.com/MythEclipse/scraper/compare/v1.2.1...v1.3.0) (2026-11-18)
 
