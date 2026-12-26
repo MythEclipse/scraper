@@ -399,7 +399,15 @@ mod tests {
     fn sample_path_fills_known_parameters() {
         assert_eq!(
             sample_path("/api/anime/detail/{slug}"),
-            "/api/anime/detail/one-piece"
+            "/api/anime/detail/toaru-anbu-item-sub-indo"
+        );
+        assert_eq!(
+            sample_path("/api/anime/full/{slug}"),
+            "/api/anime/full/tani-episode-11-sub-indo"
+        );
+        assert_eq!(
+            sample_path("/api/anime2/search/{slug}"),
+            "/api/anime2/search/isekai"
         );
         assert_eq!(
             sample_path("/api/anime/latest/{slug}"),

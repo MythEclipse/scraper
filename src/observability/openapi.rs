@@ -59,12 +59,17 @@ fn path_param_example(route: &str, param: &str) -> &'static str {
         ("/api/komik/genre/{slug}", "slug") | ("/api/komik/genre/{slug}/{page}", "slug") => {
             "isekai"
         }
-        ("/api/anime/search/{slug}", "slug")
-        | ("/api/anime/search/{slug}/{page}", "slug")
-        | ("/api/anime2/search/{slug}", "slug")
-        | ("/api/anime2/search/{slug}/{page}", "slug")
-        | ("/api/komik/search/{slug}", "slug")
-        | ("/api/komik/search/{slug}/{page}", "slug") => "naruto",
+        ("/api/anime/detail/{slug}", "slug") => "toaru-anbu-item-sub-indo",
+        ("/api/anime/full/{slug}", "slug") => "tani-episode-11-sub-indo",
+        ("/api/anime/search/{slug}", "slug") | ("/api/anime/search/{slug}/{page}", "slug") => {
+            "naruto"
+        }
+        ("/api/anime2/search/{slug}", "slug") | ("/api/anime2/search/{slug}/{page}", "slug") => {
+            "isekai"
+        }
+        ("/api/komik/search/{slug}", "slug") | ("/api/komik/search/{slug}/{page}", "slug") => {
+            "naruto"
+        }
         ("/api/komik/detail/{slug}", "slug") => "komik-one-piece-indo",
         ("/api/komik/chapter/{slug}", "slug") => "one-piece-chapter-1202",
         (_, "page") => "1",
