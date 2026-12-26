@@ -207,28 +207,9 @@ static CATALOG: LazyLock<Vec<CatalogEntry>> = LazyLock::new(|| {
     entries
 });
 
-/// Fill path parameters with a plausible value so a row links somewhere real.
+/// Fill path and query parameters with verified working sample values.
 fn sample_path(path: &str) -> String {
-    let mut out = String::with_capacity(path.len() + 8);
-    let mut rest = path;
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        let Some(close) = rest[open..].find('}') else {
-            out.push_str(&rest[open..]);
-            rest = "";
-            break;
-        };
-        let param = &rest[open + 1..open + close];
-        out.push_str(match param {
-            "page" => "1",
-            "slug" => "one-piece",
-            "filename" => "merged.mp4",
-            _ => "example",
-        });
-        rest = &rest[open + close + 1..];
-    }
-    out.push_str(rest);
-    out
+    openapi::sample_url(path)
 }
 
 fn view_for(entry: &CatalogEntry) -> EndpointView {
@@ -413,10 +394,30 @@ mod tests {
             "/api/anime/detail/one-piece"
         );
         assert_eq!(
-            sample_path("/api/komik/genre/{slug}/{page}"),
-            "/api/komik/genre/one-piece/1"
+            sample_path("/api/anime/latest/{slug}"),
+            "/api/anime/latest/1"
         );
-        assert_eq!(sample_path("/download"), "/download");
+        assert_eq!(
+            sample_path("/api/komik/detail/{slug}"),
+            "/api/komik/detail/komik-one-piece-indo"
+        );
+        assert_eq!(
+            sample_path("/api/komik/genre/{slug}/{page}"),
+            "/api/komik/genre/isekai/1"
+        );
+        assert_eq!(
+            sample_path("/api/komik/popular/{slug}"),
+            "/api/komik/popular/1"
+        );
+        assert_eq!(
+            sample_path("/download"),
+            "/download?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DdQw4w9WgXcQ"
+        );
+        assert_eq!(
+            sample_path("/search/weather"),
+            "/search/weather?city=jakarta"
+        );
+        assert_eq!(sample_path("/image/brat"), "/image/brat?text=hello+world");
         assert_eq!(
             sample_path("/file/yt_merge/{filename}"),
             "/file/yt_merge/merged.mp4"
