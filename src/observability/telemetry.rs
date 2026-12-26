@@ -371,6 +371,7 @@ pub fn is_dashboard_path(path: &str) -> bool {
     path == "/"
         || path == "/api/status"
         || path.starts_with("/docs")
+        || path.starts_with("/api-docs")
         || path == "/favicon.svg"
         || path == "/favicon.ico"
         || path == "/og-image.png"

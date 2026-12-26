@@ -204,11 +204,11 @@ mod tests {
     #[test]
     fn host_containing_another_platform_fragment_is_not_a_match() {
         assert_eq!(
-            Platform::detect("https://terabox.com/s/1"),
+            Platform::detect("https://example-storage.invalid/s/1"),
             Platform::Unknown
         );
         assert_eq!(
-            Platform::detect("https://www.terabox.com/s/1"),
+            Platform::detect("https://www.example-storage.invalid/s/1"),
             Platform::Unknown
         );
         assert_eq!(

@@ -272,6 +272,14 @@ pub fn snapshot() -> StatusResponse {
     let undocumented: Vec<EndpointView> = telemetry::snapshot_all()
         .into_iter()
         .filter(|snap| !seen_keys.iter().any(|key| key == &snap.key))
+        .filter(|snap| {
+            let path = snap
+                .key
+                .split_once(' ')
+                .map(|(_, path)| path)
+                .unwrap_or(&snap.key);
+            !is_dashboard_path(path)
+        })
         .map(|snap| EndpointView {
             key: snap.key.clone(),
             method: snap.key.split(' ').next().unwrap_or("GET").to_string(),
