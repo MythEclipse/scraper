@@ -15,9 +15,11 @@ Platforms supported:
 """
 import sys
 import asyncio
-import re
 import json
 import os
+import ipaddress
+import socket
+from urllib.parse import urlparse
 
 # Point Playwright at system-wide browser cache so it works regardless of
 # the service user's HOME permissions.
@@ -25,7 +27,37 @@ os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", "/usr/local/share/ms-playwrigh
 
 from playwright.async_api import async_playwright
 
+
+def is_safe_public_http_url(raw_url: str) -> bool:
+    try:
+        parsed = urlparse(raw_url.strip())
+    except Exception:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").lower()
+    if not host or host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+        return False
+    try:
+        addr = ipaddress.ip_address(host)
+        return addr.is_global
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None)
+        for info in infos:
+            addr = ipaddress.ip_address(info[4][0])
+            if not addr.is_global:
+                return False
+    except Exception:
+        return False
+    return True
+
+
 async def scrape(url, platform):
+    if not is_safe_public_http_url(url):
+        print(json.dumps({"success": False, "error": "Disallowed URL"}))
+        return
     async with async_playwright() as p:
         browser = await p.chromium.launch(
             headless=True,

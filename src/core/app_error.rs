@@ -101,7 +101,10 @@ fn status_and_message(error: &AppError) -> (StatusCode, String) {
     match error {
         AppError::NotFound(_) => (StatusCode::NOT_FOUND, error.to_string()),
         AppError::BadRequest(_) => (StatusCode::BAD_REQUEST, error.to_string()),
-        AppError::ScraperError(_) => (StatusCode::BAD_GATEWAY, error.to_string()),
+        AppError::ScraperError(_) => {
+            tracing::warn!(%error, "Upstream scraping error");
+            (StatusCode::BAD_GATEWAY, "Upstream scraping failed".into())
+        }
         AppError::DatabaseError(_) => {
             tracing::error!(%error, "Database error");
             (

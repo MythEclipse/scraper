@@ -1,35 +1,25 @@
 //! Instagram / Facebook / Threads downloaders backed by snapsave.app.
 
 use crate::core::error::ScrapingError;
+use crate::core::http::validate_public_http_url;
 use crate::features::download::model::{DownloadResult, MediaItem, MediaType};
 
 use super::misc::fetch_all_in_one;
-use super::patterns::INSTAGRAM_URL;
 use super::shared::{run_playwright_scraper, run_ytdlp_json, ytdlp_to_download_result};
+
+fn has_domain_suffix(host: &str, domain: &str) -> bool {
+    host == domain || host.ends_with(&format!(".{domain}"))
+}
 
 /// SnapSave parser — extracts Instagram/Facebook media via snapsave.app.
 /// Uses downr.org as fallback for robustness, then Playwright browser scraping.
 pub(crate) async fn fetch_snapsave(url: &str) -> Result<DownloadResult, ScrapingError> {
-    // Validate Instagram/Facebook URL.
-    //
-    // Facebook link shapes (all must pass):
-    //   https://www.facebook.com/watch/?v=123
-    //   https://fb.watch/abc123/
-    //   https://m.facebook.com/video.php?v=123
-    //   https://www.facebook.com/100012345678901/videos/1234567890
-    //   https://www.facebook.com/reel/123
-    //   https://www.facebook.com/story.php?story_fbid=123
-    //   https://web.facebook.com/...
-    // NOTE: the old regex required a `www.|m.|web.` subdomain AND ended the
-    // host capture with `(facebook|fb)\.(com|watch)` — that rejected
-    // `facebook.com/watch...` (no subdomain) and `fb.watch/...` entirely.
-    let fb_host = r"(?:[a-z0-9-]*\.)?(?:facebook|fb)\.(?:com|watch)";
-    let valid_fb = regex::Regex::new(&format!(r"https?://{}(?:/|$)", fb_host))
-        .map(|re| re.is_match(url))
-        .unwrap_or(false);
-    let valid_ig = url.contains("instagram.com")
-        || url.contains("threads.net")
-        || INSTAGRAM_URL.get()?.is_match(url);
+    let parsed = validate_public_http_url(url)
+        .map_err(|e| ScrapingError::Http(format!("Rejected URL: {e}")))?;
+    let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+    let valid_fb = has_domain_suffix(&host, "facebook.com") || has_domain_suffix(&host, "fb.watch");
+    let valid_ig =
+        has_domain_suffix(&host, "instagram.com") || has_domain_suffix(&host, "threads.net");
 
     if !valid_fb && !valid_ig {
         return Ok(DownloadResult::error(
@@ -58,10 +48,7 @@ pub(crate) async fn fetch_snapsave(url: &str) -> Result<DownloadResult, Scraping
         Ok(result) if !result.media.is_empty() => return Ok(result),
         Ok(_) => {}
         Err(e) => {
-            eprintln!(
-                "downr.org failed for {}: {}, trying Playwright fallback",
-                url, e
-            );
+            tracing::warn!(url = %url, error = %e, "downr.org failed, trying Playwright fallback");
         }
     }
 

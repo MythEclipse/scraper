@@ -1,44 +1,43 @@
 //! //! Pinterest downloader via the `pinterest-dl` CLI, with browser scraping as fallback.
 
 use crate::core::error::ScrapingError;
+use crate::core::http::validate_public_http_url;
 use crate::features::download::model::{DownloadResult, MediaItem, MediaType};
 
 use super::shared::{playwright_to_download_result, run_playwright_scraper};
+
+fn find_pinterest_dl() -> Option<String> {
+    for candidate in [
+        "/home/code/hermes-agent/.venv/bin/pinterest-dl",
+        "/usr/local/bin/pinterest-dl",
+    ] {
+        if std::path::Path::new(candidate).exists() {
+            return Some(candidate.to_string());
+        }
+    }
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let candidate = dir.join("pinterest-dl");
+            if candidate.exists() {
+                return Some(candidate.to_string_lossy().into_owned());
+            }
+        }
+    }
+    None
+}
 
 /// Run the `pinterest-dl` CLI to scrape a Pinterest pin, returning the parsed
 /// JSON. pinterest-dl handles Pinterest's guest-token/cookie dance and returns
 /// real media URLs (HLS video streams or images) for public pins — no login.
 fn run_pinterest_dl(url: &str) -> Result<serde_json::Value, ScrapingError> {
-    // Locate the pinterest-dl executable: prefer the scraper's venv python's
-    // script dir, then PATH.
-    let candidates = [
-        "/home/code/hermes-agent/.venv/bin/pinterest-dl",
-        "/usr/local/bin/pinterest-dl",
-        "pinterest-dl",
-    ];
-    let bin = candidates
-        .iter()
-        .find(|p| {
-            if p.contains('/') {
-                std::path::Path::new(p).exists()
-            } else {
-                std::process::Command::new("sh")
-                    .args(["-c", "command -v"])
-                    .arg(p)
-                    .stdout(std::process::Stdio::null())
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false)
-            }
-        })
-        .ok_or_else(|| {
-            ScrapingError::Http(
-                "pinterest-dl not found; install it in the scraper venv".to_string(),
-            )
-        })?;
+    let safe_url = validate_public_http_url(url)
+        .map_err(|e| ScrapingError::Http(format!("Rejected URL: {e}")))?;
+    let bin = find_pinterest_dl().ok_or_else(|| {
+        ScrapingError::Http("pinterest-dl not found; install it in the scraper venv".to_string())
+    })?;
 
     let output = std::process::Command::new(bin)
-        .args(["scrape", url, "--json", "-n", "1"])
+        .args(["scrape", "--json", "-n", "1", "--", safe_url.as_str()])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .output()

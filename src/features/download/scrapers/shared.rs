@@ -8,6 +8,7 @@ use reqwest::header::HeaderValue;
 use reqwest::header::USER_AGENT;
 
 use crate::core::error::ScrapingError;
+use crate::core::http::validate_public_http_url;
 use crate::features::download::model::{DownloadResult, MediaItem, MediaType};
 
 pub(super) fn format_filesize(bytes: u64) -> String {
@@ -72,50 +73,37 @@ pub(super) async fn run_ytdlp_json(
     url: &str,
     extra_args: &[&str],
 ) -> Result<serde_json::Value, ScrapingError> {
+    let safe_url = validate_public_http_url(url)
+        .map_err(|e| ScrapingError::Http(format!("Rejected URL: {e}")))?;
     let ytdlp =
         find_ytdlp().ok_or_else(|| ScrapingError::Http("yt-dlp binary not found".to_string()))?;
 
     let extra_args_owned: Vec<String> = extra_args.iter().map(|s| s.to_string()).collect();
 
     let (stdout_str, stderr_str, exit_code) = tokio::task::spawn_blocking({
-        let url_owned = url.to_string();
+        let url_owned = safe_url.to_string();
         let ytdlp_owned = ytdlp.clone();
         move || {
             let mut cmd_args: Vec<String> = vec![
                 "--dump-json".to_string(),
                 "--no-warnings".to_string(),
-                "--no-check-certificates".to_string(),
                 "--user-agent".to_string(),
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36".to_string(),
             ];
             cmd_args.extend(extra_args_owned.iter().cloned());
+            cmd_args.push("--".to_string());
             cmd_args.push(url_owned);
 
-            // Use Stdio::piped() + read_to_string to handle large stdout (64KB+).
-            // Command::output() truncates at pipe buffer size.
-            let mut child = std::process::Command::new(&ytdlp_owned)
+            let output = std::process::Command::new(&ytdlp_owned)
                 .args(&cmd_args)
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
-                .spawn()
+                .output()
                 .map_err(|e| ScrapingError::Http(format!("yt-dlp spawn failed: {}", e)))?;
 
-            // `Stdio::piped()` above guarantees both handles are present; treat a
-            // missing one as an error rather than panicking inside a request.
-            let mut stdout_str = String::new();
-            let mut stderr_str = String::new();
-            {
-                use std::io::Read;
-                if let Some(mut out) = child.stdout.take() {
-                    let _ = out.read_to_string(&mut stdout_str);
-                }
-                if let Some(mut err) = child.stderr.take() {
-                    let _ = err.read_to_string(&mut stderr_str);
-                }
-            }
-            let status = child.wait().map_err(|e| ScrapingError::Http(format!("yt-dlp wait failed: {}", e)))?;
-
-            Ok((stdout_str, stderr_str, status.code()))
+            let stdout_str = String::from_utf8_lossy(&output.stdout).into_owned();
+            let stderr_str = String::from_utf8_lossy(&output.stderr).into_owned();
+            Ok((stdout_str, stderr_str, output.status.code()))
         }
     })
     .await
@@ -144,6 +132,8 @@ pub(super) async fn run_playwright_scraper(
     url: &str,
     platform: &str,
 ) -> Result<serde_json::Value, ScrapingError> {
+    let safe_url = validate_public_http_url(url)
+        .map_err(|e| ScrapingError::Http(format!("Rejected URL: {e}")))?;
     // Locate scrape_media.py robustly: alongside the running binary (installed
     // by scripts/deploy-direct.sh), the Cargo manifest dir (dev), or a few
     // well-known absolute paths.
@@ -197,7 +187,7 @@ pub(super) async fn run_playwright_scraper(
         .unwrap_or_else(|| "python3".to_string());
 
     let (stdout_str, stderr_str, exit_code) = tokio::task::spawn_blocking({
-        let url_owned = url.to_string();
+        let url_owned = safe_url.to_string();
         let platform_owned = platform.to_string();
         let script_owned = scraper_script.clone();
         let python_owned = python_bin.clone();

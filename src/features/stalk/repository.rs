@@ -14,7 +14,10 @@ static YT_THUMB_VIDEO_ID: CachedPattern<Regex> = CachedPattern::new(r"vi/([A-Za-
 
 /// GitHub user stalk via public API.
 pub async fn fetch_github_stalk(username: &str) -> Result<Value, String> {
-    let url = format!("https://api.github.com/users/{}", username);
+    let url = format!(
+        "https://api.github.com/users/{}",
+        urlencoding::encode(username.trim())
+    );
 
     let resp = http_client()
         .map_err(|error| error.to_string())?
@@ -67,9 +70,12 @@ pub async fn fetch_github_stalk(username: &str) -> Result<Value, String> {
 /// Fetches the `/<handle>/videos` subpage (richGridRenderer with lockupViewModel).
 pub async fn fetch_youtube_stalk(username: &str) -> Result<Value, String> {
     let channel_path = if username.starts_with("UC") {
-        format!("channel/{username}/videos")
+        format!("channel/{}/videos", urlencoding::encode(username.trim()))
     } else {
-        format!("@{}/videos", username.trim_start_matches('@'))
+        format!(
+            "@{}/videos",
+            urlencoding::encode(username.trim().trim_start_matches('@'))
+        )
     };
     let url = format!("https://www.youtube.com/{channel_path}?hl=en&gl=US");
 
@@ -427,7 +433,10 @@ fn video_from_grid_video(gv: &Value) -> Value {
 // ---------------------------------------------------------------------------
 
 pub async fn fetch_twitter_stalk(username: &str) -> Result<Value, String> {
-    let url = format!("https://api.fxtwitter.com/{}", username);
+    let url = format!(
+        "https://api.fxtwitter.com/{}",
+        urlencoding::encode(username.trim().trim_start_matches('@'))
+    );
     let resp = http_client()
         .map_err(|error| error.to_string())?
         .client()

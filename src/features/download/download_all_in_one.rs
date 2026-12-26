@@ -24,6 +24,7 @@ pub async fn handler(
     Query(params): Query<DownloadParams>,
 ) -> Result<Json<DownloadResponse>, AppError> {
     let params = validate(params)?;
+    crate::core::http::validate_public_http_url(&params.url).map_err(AppError::BadRequest)?;
     let merge = params
         .merge
         .as_deref()

@@ -5,6 +5,7 @@ use std::time::Duration;
 use reqwest::header::USER_AGENT;
 
 use crate::core::error::ScrapingError;
+use crate::core::http::validate_public_http_url;
 use crate::core::http_client::http_client;
 use crate::features::download::model::{DownloadResult, MediaItem, MediaType};
 
@@ -17,11 +18,15 @@ use super::shared::{format_filesize, run_playwright_scraper, run_ytdlp_json};
 
 /// Helper: parse the video-id portion from TikTok/Douyin URL.
 fn extract_tiktok_id(url: &str) -> Option<String> {
-    if !url.contains("tiktok.com") && !url.contains("douyin.com") {
+    let parsed = validate_public_http_url(url).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    let is_tiktok = host == "tiktok.com" || host.ends_with(".tiktok.com");
+    let is_douyin = host == "douyin.com" || host.ends_with(".douyin.com");
+    if !is_tiktok && !is_douyin {
         return None;
     }
     // Handle short URLs like vm.tiktok.com/ZM8s5qJ6t — resolve redirect first
-    if url.contains("vm.tiktok.com") || url.contains("vt.tiktok.com") {
+    if host == "vm.tiktok.com" || host == "vt.tiktok.com" {
         let re = TIKTOK_SHORT_PATH.get().ok()?;
         let short_code = re
             .captures(url)
@@ -38,24 +43,41 @@ fn extract_tiktok_id(url: &str) -> Option<String> {
 
 /// Resolve TikTok short URLs (vm/vt.tiktok.com/xxx) to the canonical long URL.
 async fn resolve_tiktok_url(url: &str) -> Result<String, ScrapingError> {
-    if !url.contains("tiktok.com") {
-        return Ok(url.to_string());
+    let parsed = validate_public_http_url(url)
+        .map_err(|e| ScrapingError::Http(format!("Rejected URL: {e}")))?;
+    let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+    let is_tiktok = host == "tiktok.com" || host.ends_with(".tiktok.com");
+    if !is_tiktok {
+        return Ok(parsed.to_string());
     }
     // If it already has /video/<id>, return as-is
-    if TIKTOK_HAS_VIDEO_PATH.get()?.is_match(url) {
-        return Ok(url.to_string());
+    if TIKTOK_HAS_VIDEO_PATH.get()?.is_match(parsed.as_str()) {
+        return Ok(parsed.to_string());
     }
-    // Short URL: follow redirects to get the canonical URL
-    let client = http_client()?;
-    let resp = client
-        .client()
-        .get(url)
-        .header(USER_AGENT, "Mozilla/5.0")
+    // Short URL: follow redirects only across validated public HTTP(S) TikTok URLs.
+    let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.stop();
+            }
+            if validate_public_http_url(attempt.url().as_str()).is_err() {
+                return attempt.error("disallowed redirect target");
+            }
+            attempt.follow()
+        }))
+        .build()
+        .map_err(|e| ScrapingError::Http(format!("TikTok client build failed: {e}")))?;
+    let resp = client
+        .get(parsed)
+        .header(USER_AGENT, "Mozilla/5.0")
         .send()
         .await
         .map_err(|e| ScrapingError::Http(format!("TikTok redirect resolve failed: {}", e)))?;
-    Ok(resp.url().to_string())
+    let final_url = resp.url().to_string();
+    validate_public_http_url(&final_url)
+        .map_err(|e| ScrapingError::Http(format!("Rejected redirect URL: {e}")))?;
+    Ok(final_url)
 }
 
 /// TikTok via embed-page scraping (primary method).
@@ -293,7 +315,7 @@ pub async fn fetch_tiktok(url: &str) -> Result<DownloadResult, ScrapingError> {
             Ok(result)
         }
         Err(e) => {
-            eprintln!("yt-dlp failed for TikTok, trying Playwright: {}", e);
+            tracing::warn!(error = %e, "yt-dlp failed for TikTok, trying Playwright");
 
             // Fallback: use Playwright browser scraping
             match run_playwright_scraper(url, "tiktok").await {

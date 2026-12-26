@@ -23,18 +23,20 @@ impl KomikRepository {
     }
 
     pub fn genre_url(&self, genre_slug: &str, page: u32) -> String {
+        let encoded = urlencoding::encode(genre_slug);
         if page == 1 {
-            format!("{}/genre/{}/", self.api_url(), genre_slug)
+            format!("{}/genre/{}/", self.api_url(), encoded)
         } else {
-            format!("{}/genre/{}/page/{}/", self.api_url(), genre_slug, page)
+            format!("{}/genre/{}/page/{}/", self.api_url(), encoded, page)
         }
     }
 
     pub fn search_url(&self, query: &str, page: u32) -> String {
+        let encoded = urlencoding::encode(query);
         if page == 1 {
-            format!("{}/search/{}/", self.api_url(), query)
+            format!("{}/search/{}/", self.api_url(), encoded)
         } else {
-            format!("{}/search/{}/page/{}/", self.api_url(), query, page)
+            format!("{}/search/{}/page/{}/", self.api_url(), encoded, page)
         }
     }
 
@@ -59,11 +61,11 @@ impl KomikRepository {
     }
 
     pub fn detail_url(&self, slug: &str) -> String {
-        format!("{}/manga/{}/", self.base_url(), slug)
+        format!("{}/manga/{}/", self.base_url(), urlencoding::encode(slug))
     }
 
     pub fn chapter_url(&self, chapter_url: &str) -> String {
-        format!("{}/{}", self.base_url(), chapter_url)
+        format!("{}/{}", self.base_url(), urlencoding::encode(chapter_url))
     }
 }
 

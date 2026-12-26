@@ -73,8 +73,11 @@ pub async fn fetch_currency_converter(amount: f64, from: &str, to: &str) -> Resu
         .collect::<String>();
 
     // Look for patterns like "15,885.00 IDR" in body text
-    let re2 = Regex::new(&format!(r"([0-9,.]+)\s+{}", to.to_uppercase()))
-        .map_err(|e| format!("Regex compile: {}", e))?;
+    let re2 = Regex::new(&format!(
+        r"([0-9,.]+)\s+{}",
+        regex::escape(&to.to_uppercase())
+    ))
+    .map_err(|e| format!("Regex compile: {}", e))?;
 
     if let Some(caps) = re2.captures(&text) {
         let rate_str = caps.get(1).map(|m| m.as_str()).unwrap_or("0");

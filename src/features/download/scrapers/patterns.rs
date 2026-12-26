@@ -40,13 +40,10 @@ patterns! {
     ANCHOR: Selector = "a";
     TW_ITEM_BODY: Selector = "div > div > div";
 
-    // ── Pinterest / social ────────────────────────────────────────────────
-    INSTAGRAM_URL: Regex = r"https?://(www\.)?instagram\.com/[^\s]+";
-
     // ── File hosts ────────────────────────────────────────────────────────
     MEGA_FILE_ID: Regex = r"file/([^#]+)";
     PIXELDRAIN_ID: Regex = r"/[de]/([a-zA-Z0-9]+)";
-    KRAKENFILES_ID: Regex = r"krakenfiles\.com/v/([A-Za-z0-9_-]+)";
+    KRAKENFILES_ID: Regex = r"krakenfiles\.com/(?:view|v)/([A-Za-z0-9_-]+)";
     MEDIAFIRE_CDN: Regex = r"\$\.get\('([^']+)',";
     MEDIAFIRE_VIEWER_DATA: Regex = r"window\.viewer_data\s*=\s*(\{.*?\});";
     MEDIAFIRE_ID_PARAM: Regex = r"[?&]id=([a-zA-Z0-9_-]+)";
@@ -54,7 +51,7 @@ patterns! {
     H1: Selector = "h1";
 
     // ── Misc ──────────────────────────────────────────────────────────────
-    DANBOORU_POST_ID: Regex = r"danbooru\.donmai\.us/posts/(\d+)$";
+    DANBOORU_POST_ID: Regex = r"danbooru\.donmai\.us/posts/(\d+)(?:/|\?|#|$)";
     SPOTIFY_URL: Regex = r"https?://open\.spotify\.com/(?:intl-[a-zA-Z0-9-]+/)?(track|album|playlist)/([a-zA-Z0-9]+)";
 
     // ── YouTube ───────────────────────────────────────────────────────────

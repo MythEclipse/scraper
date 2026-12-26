@@ -3,7 +3,9 @@
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
 
-use crate::http::middleware::{HandleInertiaRequests, example_middleware};
+use crate::http::middleware::{
+    HandleInertiaRequests, example_middleware, security_headers_middleware,
+};
 use crate::models::User;
 use crate::routes;
 
@@ -49,7 +51,8 @@ pub fn configure() -> ApplicationBuilder {
                 .trust_hosts(["*"])
                 .append(laravel::http::layer(
                     tower_http::compression::CompressionLayer::new(),
-                ));
+                ))
+                .append(security_headers_middleware);
         })
         .booted(|_app| async {
             crate::observability::telemetry::init();

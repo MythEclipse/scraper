@@ -143,8 +143,18 @@ pub async fn fetch_soundcloud(url: &str) -> Result<DownloadResult, ScrapingError
     Ok(result)
 }
 
+fn has_domain_suffix(url: &str, domains: &[&str]) -> bool {
+    let Ok(parsed) = crate::core::http::validate_public_http_url(url) else {
+        return false;
+    };
+    let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+    domains
+        .iter()
+        .any(|d| host == *d || host.ends_with(&format!(".{d}")))
+}
+
 pub async fn fetch_dailymotion(url: &str) -> Result<DownloadResult, ScrapingError> {
-    if !url.contains("dailymotion.com") {
+    if !has_domain_suffix(url, &["dailymotion.com", "dai.ly"]) {
         return Err(ScrapingError::Http("Invalid Dailymotion URL".to_string()));
     }
 
@@ -257,7 +267,7 @@ pub async fn fetch_dailymotion(url: &str) -> Result<DownloadResult, ScrapingErro
 }
 
 pub async fn fetch_reddit(url: &str) -> Result<DownloadResult, ScrapingError> {
-    if !url.contains("reddit.com") && !url.contains("redd.it") {
+    if !has_domain_suffix(url, &["reddit.com", "redd.it"]) {
         return Err(ScrapingError::Http("Invalid Reddit URL".to_string()));
     }
 
@@ -370,7 +380,7 @@ pub async fn fetch_reddit(url: &str) -> Result<DownloadResult, ScrapingError> {
 }
 
 pub async fn fetch_streamable(url: &str) -> Result<DownloadResult, ScrapingError> {
-    if !url.contains("streamable.com") {
+    if !has_domain_suffix(url, &["streamable.com"]) {
         return Err(ScrapingError::Http("Invalid Streamable URL".to_string()));
     }
 

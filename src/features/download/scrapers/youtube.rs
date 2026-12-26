@@ -103,7 +103,12 @@ pub async fn fetch_youtube_mp4(url: &str, quality: &str) -> Result<DownloadResul
     extract_youtube_id(url)
         .ok_or_else(|| ScrapingError::Http("Invalid YouTube URL".to_string()))?;
 
-    let q = quality.trim_end_matches('p');
+    let q = quality
+        .trim_end_matches('p')
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect::<String>();
+    let q = if q.is_empty() { "720" } else { q.as_str() };
 
     // ---------------------------------------------------------------
     // 1) PREFER a PROGRESSIVE format (video + audio in ONE file).
@@ -399,25 +404,34 @@ pub async fn fetch_youtube_mp4(url: &str, quality: &str) -> Result<DownloadResul
     Ok(result)
 }
 
-/// Download `url` to `path` with a generous timeout. The yt CDN stream URLs are
-/// signed and short-lived, so we must download promptly and cannot retry after
-/// the URL expires.
+const MAX_MERGED_STREAM_BYTES: u64 = 250 * 1024 * 1024;
+
+/// Download `url` to `path` with a generous timeout and strict size cap.
 async fn download_to_file(url: &str, path: &Path) -> Result<(), ScrapingError> {
-    // Dedicated client with a longer timeout than the shared 30s one: merged
-    // files are often tens of MB and the yt CDN can be slow from a datacenter.
-    // .no_gzip()/.no_brotli()/.no_deflate() disable reqwest's auto-decompress
-    // so we can write raw bytes — some CDN responses are mis-labelled and fail
-    // the auto-decode step.
+    use futures::StreamExt;
+    use tokio::io::AsyncWriteExt;
+
+    let safe_url = crate::core::http::validate_public_http_url(url)
+        .map_err(|e| ScrapingError::Http(format!("Rejected stream URL: {e}")))?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(300))
         .connect_timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.stop();
+            }
+            if crate::core::http::validate_public_http_url(attempt.url().as_str()).is_err() {
+                return attempt.error("disallowed redirect target");
+            }
+            attempt.follow()
+        }))
         .no_gzip()
         .no_brotli()
         .no_deflate()
         .build()
         .map_err(|e| ScrapingError::Http(format!("stream client build failed: {e}")))?;
     let resp = client
-        .get(url)
+        .get(safe_url)
         .header(USER_AGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
         .header("Accept-Encoding", "identity")
         .send()
@@ -430,15 +444,32 @@ async fn download_to_file(url: &str, path: &Path) -> Result<(), ScrapingError> {
             "stream download HTTP {status}"
         )));
     }
+    if resp
+        .content_length()
+        .is_some_and(|len| len > MAX_MERGED_STREAM_BYTES)
+    {
+        return Err(ScrapingError::Http("stream exceeds size limit".to_string()));
+    }
 
-    let bytes = resp
-        .bytes()
+    let mut file = tokio::fs::File::create(path)
         .await
-        .map_err(|e| ScrapingError::Http(format!("stream body read failed: {e}")))?;
-
-    tokio::fs::write(path, bytes)
+        .map_err(|e| ScrapingError::Http(format!("stream create failed: {e}")))?;
+    let mut stream = resp.bytes_stream();
+    let mut written: u64 = 0;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| ScrapingError::Http(format!("stream read failed: {e}")))?;
+        written = written.saturating_add(chunk.len() as u64);
+        if written > MAX_MERGED_STREAM_BYTES {
+            let _ = tokio::fs::remove_file(path).await;
+            return Err(ScrapingError::Http("stream exceeds size limit".to_string()));
+        }
+        file.write_all(&chunk)
+            .await
+            .map_err(|e| ScrapingError::Http(format!("stream write failed: {e}")))?;
+    }
+    file.flush()
         .await
-        .map_err(|e| ScrapingError::Http(format!("stream write failed: {e}")))?;
+        .map_err(|e| ScrapingError::Http(format!("stream flush failed: {e}")))?;
     Ok(())
 }
 
@@ -447,7 +478,7 @@ async fn download_to_file(url: &str, path: &Path) -> Result<(), ScrapingError> {
 /// the output plays everywhere. `+faststart` moves the moov atom to the front
 /// so the file streams immediately.
 fn merge_with_ffmpeg(video: &Path, audio: &Path, out: &Path) -> Result<(), String> {
-    let status = Command::new("/bin/ffmpeg")
+    let output = Command::new("/bin/ffmpeg")
         .args([
             "-y",
             "-v",
@@ -467,13 +498,15 @@ fn merge_with_ffmpeg(video: &Path, audio: &Path, out: &Path) -> Result<(), Strin
         ])
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .status()
+        .output()
         .map_err(|e| format!("spawn ffmpeg failed: {e}"))?;
 
-    if status.success() {
+    if output.status.success() {
         Ok(())
     } else {
-        Err(format!("ffmpeg exited with {status:?}"))
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let tail = stderr.trim().lines().last().unwrap_or("unknown error");
+        Err(format!("ffmpeg exited with {:?}: {tail}", output.status))
     }
 }
 
@@ -514,7 +547,12 @@ pub async fn fetch_youtube_merge_free(
     let video_id = extract_youtube_id(url)
         .ok_or_else(|| ScrapingError::Http("Invalid YouTube URL".to_string()))?;
 
-    let q = quality.trim_end_matches('p');
+    let q = quality
+        .trim_end_matches('p')
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect::<String>();
+    let q = if q.is_empty() { "720" } else { q.as_str() };
     let fmt = format!(
         "bestvideo[height<={}]+bestaudio/best[height<={}]/best",
         q, q
@@ -584,13 +622,29 @@ pub async fn fetch_youtube_merge_free(
     // Cleanup stale merged files (> 2h) before writing anything new.
     cleanup_stale_merges(&merge_dir).await;
 
+    fn sanitize_ext<'a>(ext: &'a str, fallback: &'a str) -> &'a str {
+        if !ext.is_empty() && ext.len() <= 8 && ext.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            ext
+        } else {
+            fallback
+        }
+    }
+    let video_ext = sanitize_ext(video_ext, "mp4");
+    let audio_ext = sanitize_ext(audio_ext, "webm");
     let job_id = uuid::Uuid::new_v4().simple().to_string();
     let vpath = merge_dir.join(format!("{video_id}_{job_id}_v.{video_ext}"));
     let apath = merge_dir.join(format!("{video_id}_{job_id}_a.{audio_ext}"));
     let outpath = merge_dir.join(format!("{video_id}_{job_id}_merged.mp4"));
 
-    download_to_file(&video_url, &vpath).await?;
-    download_to_file(&audio_url, &apath).await?;
+    if let Err(e) = download_to_file(&video_url, &vpath).await {
+        let _ = tokio::fs::remove_file(&vpath).await;
+        return Err(e);
+    }
+    if let Err(e) = download_to_file(&audio_url, &apath).await {
+        let _ = tokio::fs::remove_file(&vpath).await;
+        let _ = tokio::fs::remove_file(&apath).await;
+        return Err(e);
+    }
 
     // --- merge with ffmpeg ---
     let merge_result = tokio::task::spawn_blocking({

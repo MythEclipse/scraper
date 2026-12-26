@@ -9,9 +9,7 @@ use reqwest::header::USER_AGENT;
 const BRAT_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36";
 
 fn urlencode(s: &str) -> String {
-    s.replace('%', "%25")
-        .replace('&', "%26")
-        .replace('?', "%3F")
+    urlencoding::encode(s).into_owned()
 }
 
 /// Fetch a brat image (static) for the given text.

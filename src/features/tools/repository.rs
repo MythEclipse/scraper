@@ -3,6 +3,7 @@
 //! Ported from Shirokami-API `scraper/tool/*.js` and `scraper/tool/*.js`:
 //! whois, ip-location, tinyurl, check-hosting, cek-resi, hargapangan.
 
+use crate::core::http::validate_public_http_url;
 use crate::core::http_client::http_client;
 use crate::core::scraping::pattern::CachedPattern;
 use regex::Regex;
@@ -28,7 +29,11 @@ static DOMAIN_RE: CachedPattern<Regex> =
 // ---------------------------------------------------------------------------
 
 pub async fn fetch_whois(domain: &str) -> Result<Value, String> {
-    let domain = domain.to_lowercase();
+    let domain = domain.trim().to_lowercase();
+    let domain_re = DOMAIN_RE.get().map_err(|error| error.to_string())?;
+    if !domain_re.is_match(&domain) {
+        return Err("Invalid domain format".into());
+    }
     let tld = domain.rsplit('.').next().unwrap_or("com");
     let base = match tld {
         "com" | "net" => "https://rdap.verisign.com",
@@ -149,7 +154,11 @@ pub async fn fetch_whois(domain: &str) -> Result<Value, String> {
 // ---------------------------------------------------------------------------
 
 pub async fn fetch_ip_location(ip: &str) -> Result<Value, String> {
-    let url = format!("https://ipapi.co/{}/json/", ip);
+    let parsed_ip: std::net::IpAddr = ip
+        .trim()
+        .parse()
+        .map_err(|_| "Invalid IP address format".to_string())?;
+    let url = format!("https://ipapi.co/{}/json/", parsed_ip);
     let resp = http_client()
         .map_err(|error| error.to_string())?
         .client()
@@ -166,7 +175,11 @@ pub async fn fetch_ip_location(ip: &str) -> Result<Value, String> {
 // ---------------------------------------------------------------------------
 
 pub async fn fetch_tinyurl(url: &str) -> Result<Value, String> {
-    let api_url = format!("https://tinyurl.com/api-create.php?url={}", urlencode(url));
+    let safe_url = validate_public_http_url(url)?;
+    let api_url = format!(
+        "https://tinyurl.com/api-create.php?url={}",
+        urlencode(safe_url.as_str())
+    );
     let resp = http_client()
         .map_err(|error| error.to_string())?
         .client()
@@ -233,9 +246,11 @@ pub async fn fetch_check_hosting(domain: &str) -> Result<Value, String> {
 // Harga Pangan (BAPANAS) — Indonesian government food prices
 // ---------------------------------------------------------------------------
 
-const BAPANAS_KEY: &str = "zHWbt7U2qvPoUDkiUgvnOqYrtj3zClR7unnH2G4apE7HcMV4QyNC6BSD0yV3uvSHqS91TxwE8aMDTiCznmGceEX3zQmO1Xwq7TJblotIt2CpwvK6YjRKDJwcgMJwav9p4RshM3nfuFyurSQQv9BhueMJ0HJ778oD";
-
 pub async fn fetch_hargapangan() -> Result<Value, String> {
+    let api_key = std::env::var("BAPANAS_API_KEY")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .ok_or_else(|| "BAPANAS_API_KEY is not configured".to_string())?;
     let url = "https://api-panelhargav2.badanpangan.go.id/api/front/harga-pangan-informasi";
     let resp = http_client()
         .map_err(|error| error.to_string())?
@@ -243,7 +258,7 @@ pub async fn fetch_hargapangan() -> Result<Value, String> {
         .get(url)
         .header(USER_AGENT, CHROME_UA)
         .header("accept", "application/json")
-        .header("x-api-key", BAPANAS_KEY)
+        .header("x-api-key", api_key)
         .header("origin", "https://panelharga.badanpangan.go.id")
         .header("referer", "https://panelharga.badanpangan.go.id/")
         .query(&[("level_harga_id", "1")])
@@ -387,15 +402,12 @@ pub async fn fetch_cek_resi(noresi: &str, ekspedisi: Option<&str>) -> Result<Val
             .unwrap_or_default();
         let table_sel = Selector::parse("table.table-striped tbody tr")
             .map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
+        let td_sel =
+            Selector::parse("td").map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
         let mut status = String::new();
         let mut tanggal = String::new();
         for row in doc2.select(&table_sel) {
-            let tds: Vec<_> = row
-                .select(
-                    &Selector::parse("td")
-                        .map_err(|error| format!("Invalid CSS selector: {error:?}"))?,
-                )
-                .collect();
+            let tds: Vec<_> = row.select(&td_sel).collect();
             if tds.len() >= 3 {
                 let label = tds[0].text().collect::<String>().trim().to_string();
                 let value = tds[2].text().collect::<String>().trim().to_string();
@@ -420,14 +432,13 @@ pub async fn fetch_cek_resi(noresi: &str, ekspedisi: Option<&str>) -> Result<Val
         let mut history: Vec<Value> = Vec::new();
         let table_sel_all =
             Selector::parse("table").map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
-        let td_sel =
-            Selector::parse("td").map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
+        let tbody_tr_sel = Selector::parse("tbody tr")
+            .map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
+        let ekspedisi_sel = Selector::parse("#nama_expedisi")
+            .map_err(|error| format!("Invalid CSS selector: {error:?}"))?;
         for table in doc2.select(&table_sel_all) {
             let mut rows: Vec<Value> = Vec::new();
-            for tr in table.select(
-                &Selector::parse("tbody tr")
-                    .map_err(|error| format!("Invalid CSS selector: {error:?}"))?,
-            ) {
+            for tr in table.select(&tbody_tr_sel) {
                 let tds: Vec<_> = tr.select(&td_sel).collect();
                 if tds.len() == 2 {
                     rows.push(json!({
@@ -448,7 +459,7 @@ pub async fn fetch_cek_resi(noresi: &str, ekspedisi: Option<&str>) -> Result<Val
             "message": message,
             "data": {
                 "resi": noresi,
-                "ekspedisi": doc2.select(&Selector::parse("#nama_expedisi").map_err(|error| format!("Invalid CSS selector: {error:?}"))?).next()
+                "ekspedisi": doc2.select(&ekspedisi_sel).next()
                     .map(|e| e.text().collect::<String>().trim().to_string()).unwrap_or_default(),
                 "status": status,
                 "tanggalKirim": tanggal,

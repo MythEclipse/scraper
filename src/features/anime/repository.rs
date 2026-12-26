@@ -39,18 +39,29 @@ impl OtakudesuRepository {
     }
 
     pub fn detail_url(&self, slug: &str) -> String {
-        format!("{}/anime/{}", self.base_url(), slug)
+        format!("{}/anime/{}", self.base_url(), urlencoding::encode(slug))
     }
 
     pub fn page_url(&self, category: &str, page: &str) -> String {
-        format!("{}/{}/page/{}/", self.base_url(), category, page)
+        format!(
+            "{}/{}/page/{}/",
+            self.base_url(),
+            category,
+            urlencoding::encode(page)
+        )
     }
 
     pub fn search_url(&self, query: &str, page: &str) -> String {
+        let encoded = urlencoding::encode(query);
         if page == "1" {
-            format!("{}/search/{}/", self.base_url(), query)
+            format!("{}/search/{}/", self.base_url(), encoded)
         } else {
-            format!("{}/search/{}/page/{}/", self.base_url(), query, page)
+            format!(
+                "{}/search/{}/page/{}/",
+                self.base_url(),
+                encoded,
+                urlencoding::encode(page)
+            )
         }
     }
 
@@ -58,11 +69,16 @@ impl OtakudesuRepository {
         // Current otakudesu uses the plural `/genres/{slug}/` path (archive
         // layout). The singular `/genre/{slug}/page/{page}/` path 301-redirects
         // to otakudesu.io (a 404 placeholder), which made genre pages return 0.
-        format!("{}/genres/{}/page/{}/", self.base_url(), genre_slug, page)
+        format!(
+            "{}/genres/{}/page/{}/",
+            self.base_url(),
+            urlencoding::encode(genre_slug),
+            urlencoding::encode(page)
+        )
     }
 
     pub fn full_episode_url(&self, slug: &str) -> String {
-        format!("{}/episode/{}", self.base_url(), slug)
+        format!("{}/episode/{}", self.base_url(), urlencoding::encode(slug))
     }
 }
 
@@ -157,7 +173,7 @@ impl OtakudesuRepository {
         let url = if slug == "1" {
             format!("{}/", self.base_url())
         } else {
-            format!("{}/page/{}/", self.base_url(), slug)
+            format!("{}/page/{}/", self.base_url(), urlencoding::encode(slug))
         };
         let html = self.fetch_html(&url).await?;
         let slug_owned = slug.to_string();

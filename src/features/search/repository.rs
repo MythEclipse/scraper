@@ -122,14 +122,16 @@ pub async fn fetch_jadwal_sholat(kota: &str) -> Result<Value, String> {
     Ok(json!({ "total": results.len(), "schedules": results }))
 }
 
-/// OpenWeather current weather (uses env OPENWEATHER_API_KEY, falls back to source's key).
+/// OpenWeather current weather (requires `OPENWEATHER_API_KEY` env var).
 pub async fn fetch_weather(city: &str) -> Result<Value, String> {
     let key = std::env::var("OPENWEATHER_API_KEY")
-        .unwrap_or_else(|_| "060a6bcfa19809c2cd4d97a212b19273".to_string());
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .ok_or_else(|| "OPENWEATHER_API_KEY is not configured".to_string())?;
     let url = format!(
         "https://api.openweathermap.org/data/2.5/weather?q={}&units=metric&appid={}",
         urlencode(city),
-        key
+        urlencode(&key)
     );
     get_json(&url).await
 }
@@ -338,7 +340,13 @@ async fn run_ytdlp(query_arg: &str) -> Result<String, String> {
         .unwrap_or("yt-dlp");
 
     let child = tokio::process::Command::new(bin)
-        .args(["--dump-json", "--flat-playlist", "--no-warnings", query_arg])
+        .args([
+            "--dump-json",
+            "--flat-playlist",
+            "--no-warnings",
+            "--",
+            query_arg,
+        ])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()

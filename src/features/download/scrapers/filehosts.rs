@@ -9,6 +9,7 @@ use reqwest::header::HeaderValue;
 use reqwest::header::USER_AGENT;
 
 use crate::core::error::ScrapingError;
+use crate::core::http::validate_public_http_url;
 use crate::core::http_client::http_client;
 use crate::features::download::model::{DownloadResult, MediaItem, MediaType};
 
@@ -23,12 +24,8 @@ use base64::Engine;
 /// MEGA.nz — requires AES-128-CBC decryption of the file attributes.
 /// Ported from Shirokami's `mega.js` crypto logic.
 pub async fn fetch_mega(url: &str) -> Result<DownloadResult, ScrapingError> {
-    let url_fixed = url.replace('#', "%23");
-    let _parts: Vec<&str> = url_fixed.splitn(2, "#").collect();
-    // Actually need to handle the # separator differently
-    let cleaned = url.replace("#", "%23");
-    let decoded_url = urlencoding::decode(&cleaned)
-        .unwrap_or(Cow::Borrowed(&cleaned))
+    let decoded_url = urlencoding::decode(url)
+        .unwrap_or(Cow::Borrowed(url))
         .into_owned();
 
     let file_id = MEGA_FILE_ID
@@ -43,16 +40,14 @@ pub async fn fetch_mega(url: &str) -> Result<DownloadResult, ScrapingError> {
     let file_key = parts.get(1).copied().unwrap_or("");
 
     if file_key.is_empty() || file_key.len() != 43 {
-        return Ok(DownloadResult::error(
-            if file_key.is_empty() {
-                "File key tidak ditemukan"
-            } else if file_key.len() < 43 {
-                "Not enough character"
-            } else {
-                "Too many character"
-            }
-            .to_string(),
-        ));
+        let msg = if file_key.is_empty() {
+            "File key tidak ditemukan"
+        } else if file_key.len() < 43 {
+            "Not enough character"
+        } else {
+            "Too many character"
+        };
+        return Err(ScrapingError::Http(msg.to_string()));
     }
 
     let client = http_client()?;
@@ -404,10 +399,12 @@ pub async fn fetch_krakenfiles(url: &str) -> Result<DownloadResult, ScrapingErro
 }
 
 pub async fn fetch_pixeldrain(url: &str) -> Result<DownloadResult, ScrapingError> {
+    let safe_url = validate_public_http_url(url)
+        .map_err(|e| ScrapingError::Http(format!("Rejected URL: {e}")))?;
     let client = http_client()?;
     let html = client
         .client()
-        .get(url)
+        .get(safe_url)
         .header(USER_AGENT, "Mozilla/5.0")
         .timeout(Duration::from_secs(15))
         .send()

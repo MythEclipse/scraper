@@ -25,16 +25,12 @@ impl DownloaderRepository {
         url: &str,
         cookies: Option<&str>,
     ) -> Result<DownloadResult, ScrapingError> {
+        let safe_url = crate::core::http::validate_public_http_url(url)
+            .map_err(|e| ScrapingError::Http(format!("Rejected URL: {e}")))?;
+        let url = safe_url.as_str();
         let platform = Platform::detect(url);
         match platform {
-            // Instagram and Facebook share the SnapSave backend: try the
-            // Instagram entrypoint first, then the Facebook one.
-            Platform::Instagram | Platform::Facebook => {
-                match self.download_snapsave(url, cookies).await {
-                    ok @ Ok(_) => ok,
-                    Err(_) => self.download_snapsave(url, cookies).await,
-                }
-            }
+            Platform::Instagram | Platform::Facebook => self.download_snapsave(url, cookies).await,
             Platform::TikTok => self.download_tiktok(url, cookies).await,
             Platform::Videy => self.download_videy(url).await,
             // YouTube: try the video downloader, fall back to MP3 extraction
