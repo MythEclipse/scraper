@@ -243,40 +243,6 @@ pub async fn fetch_check_hosting(domain: &str) -> Result<Value, String> {
 }
 
 // ---------------------------------------------------------------------------
-// Harga Pangan (BAPANAS) — Indonesian government food prices
-// ---------------------------------------------------------------------------
-
-pub async fn fetch_hargapangan() -> Result<Value, String> {
-    let api_key = std::env::var("BAPANAS_API_KEY")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .ok_or_else(|| "BAPANAS_API_KEY is not configured".to_string())?;
-    let url = "https://api-panelhargav2.badanpangan.go.id/api/front/harga-pangan-informasi";
-    let resp = http_client()
-        .map_err(|error| error.to_string())?
-        .client()
-        .get(url)
-        .header(USER_AGENT, CHROME_UA)
-        .header("accept", "application/json")
-        .header("x-api-key", api_key)
-        .header("origin", "https://panelharga.badanpangan.go.id")
-        .header("referer", "https://panelharga.badanpangan.go.id/")
-        .query(&[("level_harga_id", "1")])
-        .send()
-        .await
-        .map_err(|e| format!("HTTP: {}", e))?;
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status()));
-    }
-    let data: Value = resp.json().await.map_err(|e| format!("JSON: {}", e))?;
-    if data.get("status").and_then(|s| s.as_str()) == Some("success") {
-        Ok(data.get("data").cloned().unwrap_or(Value::Null))
-    } else {
-        Ok(Value::Null)
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Cek Resi (cekresi.com) — Indonesian package tracking
 // ---------------------------------------------------------------------------
 

@@ -48,8 +48,6 @@ impl DownloaderRepository {
             Platform::MediaFire => self.download_mediafire(url).await,
             Platform::PixelDrain => self.download_pixeldrain(url).await,
             Platform::Threads => self.download_threads(url, cookies).await,
-            Platform::DoodStream => self.download_doodstream(url).await,
-            Platform::KrakenFiles => self.download_krakenfiles(url).await,
             Platform::Danbooru => self.download_danbooru(url).await,
             Platform::SoundCloud => self.download_soundcloud(url).await,
             Platform::Dailymotion => self.download_dailymotion(url).await,
@@ -177,16 +175,6 @@ impl DownloaderRepository {
         _cookies: Option<&str>,
     ) -> Result<DownloadResult, ScrapingError> {
         misc::fetch_threads(url, _cookies).await
-    }
-
-    /// DoodStream direct link extraction.
-    pub async fn download_doodstream(&self, url: &str) -> Result<DownloadResult, ScrapingError> {
-        filehosts::fetch_doodstream(url).await
-    }
-
-    /// KrakenFiles direct download link.
-    pub async fn download_krakenfiles(&self, url: &str) -> Result<DownloadResult, ScrapingError> {
-        filehosts::fetch_krakenfiles(url).await
     }
 
     /// Danbooru image post extraction.

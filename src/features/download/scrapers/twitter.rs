@@ -123,8 +123,88 @@ async fn fetch_twitter_syndication(url: &str) -> Result<DownloadResult, Scraping
     Ok(result)
 }
 
+async fn fetch_twitter_fxtwitter(url: &str) -> Result<DownloadResult, ScrapingError> {
+    let tweet_id = TWITTER_STATUS_ID
+        .get()?
+        .captures(url)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().to_string())
+        .ok_or_else(|| ScrapingError::Http("Invalid Twitter URL, no status ID".to_string()))?;
+
+    let api_url = format!("https://api.fxtwitter.com/status/{}", tweet_id);
+    let client = http_client()?;
+    let resp = client
+        .client()
+        .get(&api_url)
+        .header(
+            USER_AGENT,
+            "scraper-api/1.0 (+https://scraper.asepharyana.my.id)",
+        )
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|e| ScrapingError::Http(format!("FxTwitter fetch failed: {}", e)))?;
+
+    if !resp.status().is_success() {
+        return Err(ScrapingError::Http(format!(
+            "FxTwitter returned HTTP {}",
+            resp.status()
+        )));
+    }
+
+    let data: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| ScrapingError::Http(format!("FxTwitter JSON parse failed: {}", e)))?;
+
+    let tweet = &data["tweet"];
+    if tweet.is_null() {
+        return Err(ScrapingError::Http("Tweet not found".to_string()));
+    }
+
+    let mut result = DownloadResult::success(tweet["text"].as_str().map(|s| s.to_string()));
+    result.author = tweet["author"]["screen_name"]
+        .as_str()
+        .map(|s| s.to_string());
+    result.provider = Some("fxtwitter".to_string());
+
+    if let Some(items) = tweet["media"]["all"].as_array() {
+        for item in items {
+            let Some(media_url) = item["url"].as_str() else {
+                continue;
+            };
+            let is_video = matches!(item["type"].as_str(), Some("video" | "gif"));
+            result.media.push(MediaItem {
+                url: media_url.to_string(),
+                quality: item["height"].as_u64().map(|h| format!("{h}p")),
+                file_type: Some(if is_video {
+                    MediaType::Video
+                } else {
+                    MediaType::Image
+                }),
+                extension: Some(if is_video { "mp4" } else { "jpg" }.to_string()),
+                thumbnail: item["thumbnail_url"].as_str().map(|s| s.to_string()),
+                file_size: None,
+                size_bytes: None,
+                frame_width: item["width"].as_u64().map(|n| n.to_string()),
+                frame_height: item["height"].as_u64().map(|n| n.to_string()),
+                note: None,
+            });
+        }
+    }
+
+    Ok(result)
+}
+
 pub async fn fetch_twitter(url: &str) -> Result<DownloadResult, ScrapingError> {
-    // Primary: use the tokenless Syndication API (works server-side, no auth)
+    // Primary: FxTwitter public API (tokenless, works server-side).
+    if let Ok(fx_result) = fetch_twitter_fxtwitter(url).await
+        && !fx_result.media.is_empty()
+    {
+        return Ok(fx_result);
+    }
+
+    // Secondary: Syndication API
     if let Ok(synd_result) = fetch_twitter_syndication(url).await
         && !synd_result.media.is_empty()
     {

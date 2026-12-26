@@ -42,10 +42,6 @@ patterns! {
 
     // ── File hosts ────────────────────────────────────────────────────────
     MEGA_FILE_ID: Regex = r"file/([^#]+)";
-    PIXELDRAIN_ID: Regex = r"/[de]/([a-zA-Z0-9]+)";
-    KRAKENFILES_ID: Regex = r"krakenfiles\.com/(?:view|v)/([A-Za-z0-9_-]+)";
-    MEDIAFIRE_CDN: Regex = r"\$\.get\('([^']+)',";
-    MEDIAFIRE_VIEWER_DATA: Regex = r"window\.viewer_data\s*=\s*(\{.*?\});";
     MEDIAFIRE_ID_PARAM: Regex = r"[?&]id=([a-zA-Z0-9_-]+)";
     MEDIAFIRE_DOWNLOAD_LINK: Selector = r"a#downloadButton";
     H1: Selector = "h1";

@@ -59,5 +59,5 @@ fn catalog_has_unique_method_and_path_pairs_and_expected_size() {
             endpoint.path
         );
     }
-    assert_eq!(ENDPOINTS.len(), 83, "expected the 83 public endpoints");
+    assert_eq!(ENDPOINTS.len(), 80, "expected the 80 public endpoints");
 }

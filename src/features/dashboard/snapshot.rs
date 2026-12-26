@@ -475,7 +475,7 @@ mod tests {
                 == snap.counts.total
         );
         assert!(
-            snap.counts.total >= 79,
+            snap.counts.total >= 76,
             "monitor is missing endpoints: {}",
             snap.counts.total
         );

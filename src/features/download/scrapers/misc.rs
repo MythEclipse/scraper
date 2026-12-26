@@ -15,6 +15,7 @@ use crate::features::download::model::{DownloadResult, MediaItem, MediaType};
 
 use super::patterns::DANBOORU_POST_ID;
 use super::patterns::SPOTIFY_URL;
+use super::shared::format_filesize;
 use super::shared::run_ytdlp_json;
 use super::social::fetch_snapsave;
 
@@ -346,14 +347,24 @@ pub async fn fetch_danbooru(url: &str) -> Result<DownloadResult, ScrapingError> 
         .ok_or_else(|| ScrapingError::Http("Invalid URL".to_string()))?;
 
     let client = http_client()?;
-    let resp = client
+    let http_resp = client
         .client()
         .get(format!("https://danbooru.donmai.us/posts/{}.json", post_id))
-        .header(USER_AGENT, "Mozilla/5.0")
+        .header(
+            USER_AGENT,
+            "scraper-api/1.0 (+https://scraper.asepharyana.my.id)",
+        )
         .timeout(Duration::from_secs(15))
         .send()
         .await
-        .map_err(|e| ScrapingError::Http(format!("Danbooru fetch failed: {}", e)))?
+        .map_err(|e| ScrapingError::Http(format!("Danbooru fetch failed: {}", e)))?;
+    if !http_resp.status().is_success() {
+        return Err(ScrapingError::Http(format!(
+            "Danbooru returned HTTP {}",
+            http_resp.status()
+        )));
+    }
+    let resp = http_resp
         .json::<serde_json::Value>()
         .await
         .map_err(|e| ScrapingError::Http(format!("Danbooru JSON parse failed: {}", e)))?;
@@ -382,16 +393,17 @@ pub async fn fetch_danbooru(url: &str) -> Result<DownloadResult, ScrapingError> 
         };
     }
 
+    let size_bytes = resp["file_size"].as_u64();
     result.media.push(MediaItem {
         url: full_url,
         quality: None,
         file_type: Some(file_type),
         extension: Some(ext),
         thumbnail: resp["preview_file_url"].as_str().map(|s| s.to_string()),
-        file_size: resp["file_size"].as_str().map(|s| s.to_string()),
-        size_bytes: None,
-        frame_width: resp["image_width"].as_str().map(|s| s.to_string()),
-        frame_height: resp["image_height"].as_str().map(|s| s.to_string()),
+        file_size: size_bytes.map(format_filesize),
+        size_bytes,
+        frame_width: resp["image_width"].as_u64().map(|n| n.to_string()),
+        frame_height: resp["image_height"].as_u64().map(|n| n.to_string()),
         note: Some(resp["md5"].as_str().unwrap_or("").to_string()),
     });
 

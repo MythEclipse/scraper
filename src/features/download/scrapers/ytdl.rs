@@ -47,8 +47,8 @@ pub async fn fetch_bilibili(url: &str) -> Result<DownloadResult, ScrapingError> 
                         .map(|s| s.to_string())
                         .or_else(|| {
                             fmt.get("height")
-                                .and_then(|v| v.as_str())
-                                .map(|s| s.to_string())
+                                .and_then(|v| v.as_u64())
+                                .map(|n| format!("{n}p"))
                         }),
                     file_type: fmt
                         .get("vcodec")
@@ -67,12 +67,12 @@ pub async fn fetch_bilibili(url: &str) -> Result<DownloadResult, ScrapingError> 
                     size_bytes: fmt.get("filesize").and_then(|v| v.as_u64()),
                     frame_width: fmt
                         .get("width")
-                        .and_then(|v| v.as_str())
-                        .map(|s| s.to_string()),
+                        .and_then(|v| v.as_u64())
+                        .map(|n| n.to_string()),
                     frame_height: fmt
                         .get("height")
-                        .and_then(|v| v.as_str())
-                        .map(|s| s.to_string()),
+                        .and_then(|v| v.as_u64())
+                        .map(|n| n.to_string()),
                     note: None,
                 });
             }

@@ -102,12 +102,6 @@ impl DownloaderUseCases {
     ) -> Result<DownloadResult, ScrapingError> {
         self.repository.download_threads(url, cookies).await
     }
-    pub async fn download_doodstream(&self, url: &str) -> Result<DownloadResult, ScrapingError> {
-        self.repository.download_doodstream(url).await
-    }
-    pub async fn download_krakenfiles(&self, url: &str) -> Result<DownloadResult, ScrapingError> {
-        self.repository.download_krakenfiles(url).await
-    }
     pub async fn download_danbooru(&self, url: &str) -> Result<DownloadResult, ScrapingError> {
         self.repository.download_danbooru(url).await
     }

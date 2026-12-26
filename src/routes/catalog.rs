@@ -167,11 +167,6 @@ pub const ENDPOINTS: &[Endpoint] = &[
     },
     Endpoint {
         method: "GET",
-        path: "/download/dood",
-        module: "crate::features::download::download_doodstream",
-    },
-    Endpoint {
-        method: "GET",
         path: "/download/facebook",
         module: "crate::features::download::download_facebook",
     },
@@ -184,11 +179,6 @@ pub const ENDPOINTS: &[Endpoint] = &[
         method: "GET",
         path: "/download/instagram",
         module: "crate::features::download::download_instagram",
-    },
-    Endpoint {
-        method: "GET",
-        path: "/download/kraken",
-        module: "crate::features::download::download_krakenfiles",
     },
     Endpoint {
         method: "GET",
@@ -404,11 +394,6 @@ pub const ENDPOINTS: &[Endpoint] = &[
         method: "GET",
         path: "/tool/check-hosting",
         module: "crate::features::tools::check_hosting",
-    },
-    Endpoint {
-        method: "GET",
-        path: "/tool/hargapangan",
-        module: "crate::features::tools::hargapangan",
     },
     Endpoint {
         method: "GET",

@@ -1,5 +1,5 @@
 //! //! Direct-link extractors for file hosts: MEGA, MediaFire, Google Drive,
-//! PixelDrain, DoodStream, KrakenFiles.
+//! PixelDrain.
 
 use std::borrow::Cow;
 use std::time::Duration;
@@ -13,10 +13,7 @@ use crate::core::http::validate_public_http_url;
 use crate::core::http_client::http_client;
 use crate::features::download::model::{DownloadResult, MediaItem, MediaType};
 
-use super::patterns::{
-    H1, KRAKENFILES_ID, MEDIAFIRE_CDN, MEDIAFIRE_DOWNLOAD_LINK, MEDIAFIRE_ID_PARAM,
-    MEDIAFIRE_VIEWER_DATA, MEGA_FILE_ID, PIXELDRAIN_ID,
-};
+use super::patterns::{H1, MEDIAFIRE_DOWNLOAD_LINK, MEDIAFIRE_ID_PARAM, MEGA_FILE_ID};
 use super::shared::format_filesize;
 use aes::cipher::BlockCipherDecrypt;
 use base64::Engine;
@@ -203,245 +200,74 @@ fn decrypt_aes_128_cbc(key: &[u8], _iv: &[u8], enc: &str) -> Option<String> {
     Some(decoded.trim_start_matches("MEGA").to_string())
 }
 
-pub async fn fetch_doodstream(url: &str) -> Result<DownloadResult, ScrapingError> {
-    let id = PIXELDRAIN_ID
-        .get()?
-        .captures(url)
-        .and_then(|c| c.get(1))
-        .map(|m| m.as_str())
-        .ok_or_else(|| ScrapingError::Http("Linknya tidak bisa diproses".to_string()))?;
-
-    let proxy = "https://rv.lil-hacker.workers.dev/proxy?mirror=dood&url=";
-    let client = http_client()?;
-
-    // Get metadata from dood.li page
-    let page_html = client
-        .client()
-        .get(format!("https://dood.li/d/{}", id))
-        .header(USER_AGENT, "Mozilla/5.0")
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(|e| ScrapingError::Http(format!("DoodStream page fetch failed: {}", e)))?
-        .text()
-        .await
-        .map_err(|e| ScrapingError::Http(format!("DoodStream page read failed: {}", e)))?;
-
-    // HTML parsing — extract all needed text BEFORE any .await to keep future Send
-    // Scraper types (Html/HtmlElementRef/Selector) are NOT Send, so they must be
-    // dropped before async points.
-    let (page_title, page_length, page_uploadate) = {
-        let document = scraper::Html::parse_document(&page_html);
-        let text = |sel: &str| -> Result<String, ScrapingError> {
-            let selector = scraper::Selector::parse(sel)
-                .map_err(|error| ScrapingError::Parse(format!("Invalid selector: {error:?}")))?;
-            Ok(document
-                .select(&selector)
-                .next()
-                .map(|e| e.text().collect::<String>().trim().to_string())
-                .unwrap_or_default())
-        };
-        (
-            text(".title-wrap h4")?,
-            text(".length")?,
-            text(".uploadate")?,
-        )
-    };
-
-    // Get embedded player page
-    let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/117.0.0.0 Safari/537.36";
-    let headers = {
-        let mut h = HeaderMap::new();
-        h.insert(USER_AGENT, HeaderValue::from_static(ua));
-        h.insert("referer", HeaderValue::from_static("https://d000d.com/"));
-        h
-    };
-
-    let embed_resp = client
-        .client()
-        .get(format!("{}{}/e/{}", proxy, "https://d000d.com", id))
-        .headers(headers.clone())
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(|e| ScrapingError::Http(format!("DoodStream embed fetch failed: {}", e)))?
-        .text()
-        .await
-        .map_err(|e| ScrapingError::Http(format!("DoodStream embed read failed: {}", e)))?;
-
-    let cdn_match = MEDIAFIRE_CDN
-        .get()?
-        .captures(&embed_resp)
-        .and_then(|c| c.get(1))
-        .map(|m| m.as_str().to_string());
-
-    let cdn_path = cdn_match.ok_or_else(|| {
-        ScrapingError::Http("Link Pass MD5 tidak ditemukan! Coba lagi nanti.".to_string())
-    })?;
-
-    // Generate random token (like JS crypto.randomBytes)
-    let chars: String = (0..10)
-        .map(|_| {
-            let idx = fastrand::usize(..62);
-
-            if idx < 26 {
-                (b'A' + idx as u8) as char
-            } else if idx < 52 {
-                (b'a' + (idx - 26) as u8) as char
-            } else {
-                (b'0' + (idx - 52) as u8) as char
-            }
-        })
-        .collect();
-
-    let ds_resp = client
-        .client()
-        .get(format!("{}{}{}", proxy, "https://d000d.com", cdn_path))
-        .headers(headers.clone())
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(|e| ScrapingError::Http(format!("DoodStream DS fetch failed: {}", e)))?
-        .text()
-        .await
-        .map_err(|e| ScrapingError::Http(format!("DoodStream DS read failed: {}", e)))?;
-
-    let _cm = cdn_path.split('/').next_back().unwrap_or("");
-
-    let expiry = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let direct_link = format!(
-        "{}{}{}?token={}&expiry={}",
-        proxy,
-        "https://d000d.com",
-        ds_resp.trim(),
-        chars,
-        expiry,
-    );
-
-    // Title/length/uploadate were extracted inside the scope block above
-    // as owned strings to keep scraper::Html from crossing .await
-    let (title, length_str, uploadate) = (page_title, page_length, page_uploadate);
-    let mut result = DownloadResult::success(Some(title));
-    result.provider = Some("doodstream".to_string());
-    result.duration = Some(length_str);
-
-    result.description = Some(uploadate);
-
-    result.media.push(MediaItem {
-        url: direct_link,
-        quality: None,
-        file_type: Some(MediaType::Video),
-        extension: Some("mp4".to_string()),
-        thumbnail: None,
-        file_size: None,
-        size_bytes: None,
-        frame_width: None,
-        frame_height: None,
-        note: None,
-    });
-
-    Ok(result)
-}
-
-pub async fn fetch_krakenfiles(url: &str) -> Result<DownloadResult, ScrapingError> {
-    // Parse file ID from krakenfiles.com URL
-    let file_id = KRAKENFILES_ID
-        .get()?
-        .captures(url)
-        .and_then(|c| c.get(1))
-        .map(|m| m.as_str())
-        .ok_or_else(|| ScrapingError::Http("Invalid KrakenFiles URL".to_string()))?;
-
-    let client = http_client()?;
-    let resp = client
-        .client()
-        .post(format!("https://krakenfiles.com/v/{}", file_id))
-        .header(USER_AGENT, "Mozilla/5.0")
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(|e| ScrapingError::Http(format!("KrakenFiles fetch failed: {}", e)))?
-        .json::<serde_json::Value>()
-        .await
-        .map_err(|e| ScrapingError::Http(format!("KrakenFiles JSON parse failed: {}", e)))?;
-
-    let mut result = DownloadResult::success(
-        resp.get("name")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string()),
-    );
-    result.provider = Some("krakenfiles".to_string());
-
-    result.media.push(MediaItem {
-        url: resp
-            .get("url")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string(),
-        quality: None,
-        file_type: Some(MediaType::File),
-        extension: resp
-            .get("ext")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string()),
-        thumbnail: None,
-        file_size: None,
-        size_bytes: resp.get("size_b").and_then(|v| v.as_u64()),
-        frame_width: None,
-        frame_height: None,
-        note: None,
-    });
-
-    Ok(result)
-}
-
 pub async fn fetch_pixeldrain(url: &str) -> Result<DownloadResult, ScrapingError> {
     let safe_url = validate_public_http_url(url)
         .map_err(|e| ScrapingError::Http(format!("Rejected URL: {e}")))?;
+    let host = safe_url.host_str().unwrap_or_default().to_ascii_lowercase();
+    if host != "pixeldrain.com" && !host.ends_with(".pixeldrain.com") {
+        return Err(ScrapingError::Http("Invalid PixelDrain URL".to_string()));
+    }
+    let segments: Vec<&str> = safe_url
+        .path_segments()
+        .map(|s| s.filter(|seg| !seg.is_empty()).collect())
+        .unwrap_or_default();
+    let file_id = match segments.as_slice() {
+        ["u", id, ..] | ["api", "file", id, ..] => *id,
+        _ => {
+            return Err(ScrapingError::Http(
+                "Invalid PixelDrain file URL".to_string(),
+            ));
+        }
+    };
+
     let client = http_client()?;
-    let html = client
+    let info_url = format!(
+        "https://pixeldrain.com/api/file/{}/info",
+        urlencoding::encode(file_id)
+    );
+    let resp = client
         .client()
-        .get(safe_url)
-        .header(USER_AGENT, "Mozilla/5.0")
+        .get(&info_url)
+        .header(
+            USER_AGENT,
+            "scraper-api/1.0 (+https://scraper.asepharyana.my.id)",
+        )
         .timeout(Duration::from_secs(15))
         .send()
         .await
-        .map_err(|e| ScrapingError::Http(format!("PixelDrain fetch failed: {}", e)))?
-        .text()
+        .map_err(|e| ScrapingError::Http(format!("PixelDrain fetch failed: {}", e)))?;
+    if !resp.status().is_success() {
+        return Err(ScrapingError::Http(format!(
+            "PixelDrain returned HTTP {}",
+            resp.status()
+        )));
+    }
+    let file_data: serde_json::Value = resp
+        .json()
         .await
-        .map_err(|e| ScrapingError::Http(format!("PixelDrain read failed: {}", e)))?;
-
-    let re = MEDIAFIRE_VIEWER_DATA.get()?;
-    let m = re
-        .captures(&html)
-        .and_then(|c| c.get(1))
-        .map(|m| m.as_str());
-    let json_str =
-        m.ok_or_else(|| ScrapingError::Http("Failed to retrieve viewer data".to_string()))?;
-
-    let viewer_data: serde_json::Value = serde_json::from_str(json_str)
         .map_err(|e| ScrapingError::Http(format!("PixelDrain JSON parse failed: {}", e)))?;
 
-    let file_data = &viewer_data["api_response"];
-    let file_id = file_data["id"].as_str().unwrap_or("");
-
+    let resolved_id = file_data["id"].as_str().unwrap_or(file_id);
     let mut result = DownloadResult::success(file_data["name"].as_str().map(|s| s.to_string()));
     result.provider = Some("pixeldrain".to_string());
 
+    let size_bytes = file_data["size"].as_u64();
     result.media.push(MediaItem {
-        url: format!("https://pixeldrain.com/api/file/{}?download", file_id),
+        url: format!("https://pixeldrain.com/api/file/{}?download", resolved_id),
         quality: None,
         file_type: Some(MediaType::File),
-        extension: None,
-        thumbnail: None,
-        file_size: Some(format_filesize(file_data["size"].as_u64().unwrap_or(0))),
-        size_bytes: file_data["size"].as_u64(),
+        extension: file_data["name"]
+            .as_str()
+            .and_then(|n| n.rsplit_once('.').map(|(_, ext)| ext.to_string())),
+        thumbnail: Some(format!(
+            "https://pixeldrain.com/api/file/{}/thumbnail",
+            resolved_id
+        )),
+        file_size: size_bytes.map(format_filesize),
+        size_bytes,
         frame_width: None,
         frame_height: None,
-        note: None,
+        note: file_data["mime_type"].as_str().map(|s| s.to_string()),
     });
 
     Ok(result)

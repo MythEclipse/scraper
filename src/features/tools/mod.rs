@@ -44,7 +44,6 @@ crate::impl_validated_request!(
 
 pub mod cek_resi;
 pub mod check_hosting;
-pub mod hargapangan;
 pub mod ip_location;
 pub mod tinyurl;
 pub mod whois;

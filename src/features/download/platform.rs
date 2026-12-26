@@ -20,8 +20,6 @@ pub enum Platform {
     MediaFire,
     PixelDrain,
     Threads,
-    DoodStream,
-    KrakenFiles,
     Danbooru,
     SoundCloud,
     Dailymotion,
@@ -66,18 +64,6 @@ const SIGNATURES: &[(&[&str], Platform)] = &[
     (&["mediafire.com"], Platform::MediaFire),
     (&["pixeldrain.com"], Platform::PixelDrain),
     (&["threads.net", "threads.com"], Platform::Threads),
-    (
-        &[
-            "dood.to",
-            "dood.li",
-            "dood.pm",
-            "dood.so",
-            "doodstream.com",
-            "doodstre.am",
-        ],
-        Platform::DoodStream,
-    ),
-    (&["krakenfiles.com"], Platform::KrakenFiles),
     (
         &[
             "danbooru.donmai.us",
@@ -127,8 +113,6 @@ impl Platform {
             Platform::MediaFire => "mediafire",
             Platform::PixelDrain => "pixeldrain",
             Platform::Threads => "threads",
-            Platform::DoodStream => "doodstream",
-            Platform::KrakenFiles => "krakenfiles",
             Platform::Danbooru => "danbooru",
             Platform::SoundCloud => "soundcloud",
             Platform::Dailymotion => "dailymotion",
@@ -193,7 +177,6 @@ mod tests {
             ("https://mediafire.com/file/x", Platform::MediaFire),
             ("https://b23.tv/abc", Platform::Bilibili),
             ("https://danbooru.donmai.us/posts/1", Platform::Danbooru),
-            ("https://dood.to/e/abc", Platform::DoodStream),
             ("https://threads.net/@u/post/1", Platform::Threads),
         ];
         for (url, expected) in cases {

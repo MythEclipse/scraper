@@ -128,10 +128,6 @@ pub fn routes(route: &mut Router) {
             crate::features::download::download_danbooru::handler,
         );
         route.get(
-            "/download/dood",
-            crate::features::download::download_doodstream::handler,
-        );
-        route.get(
             "/download/facebook",
             crate::features::download::download_facebook::handler,
         );
@@ -142,10 +138,6 @@ pub fn routes(route: &mut Router) {
         route.get(
             "/download/instagram",
             crate::features::download::download_instagram::handler,
-        );
-        route.get(
-            "/download/kraken",
-            crate::features::download::download_krakenfiles::handler,
         );
         route.get(
             "/download/mediafire",
@@ -297,10 +289,6 @@ pub fn routes(route: &mut Router) {
         route.get(
             "/tool/check-hosting",
             crate::features::tools::check_hosting::check_hosting_handler,
-        );
-        route.get(
-            "/tool/hargapangan",
-            crate::features::tools::hargapangan::hargapangan_handler,
         );
         route.get(
             "/tool/iplocation",
