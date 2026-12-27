@@ -19,8 +19,8 @@ path = "src/main.rs"
 [dependencies]
 # Laravel for Rust owns the application lifecycle, routing, config, middleware,
 # views, database, queues, Redis and testing harness.
-laravel-rust = { version = "0.4", features = ["database-postgres", "redis", "sqs", "opentelemetry"] }
-mimalloc = { version = "0.1.52", default-features = false }
+laravel-rust = { version = "0.5", features = ["database-postgres", "redis", "sqs", "opentelemetry"] }
+mimalloc = { version = "3.7.3", default-features = false }
 
 axum = { version = "0.8.9", features = ["multipart", "macros"] }
 tokio = { version = "1.54.1", features = ["full"] }
