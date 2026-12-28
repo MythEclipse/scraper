@@ -116,6 +116,14 @@ RUN ldd target/release/scraper \
       echo "FAIL: libc.so.6 not resolving to a standard library path"; exit 1; \
     fi
 
+# ── frontend assets ─────────────────────────────────────────────────────────
+FROM node:24-bookworm-slim AS frontend
+WORKDIR /build
+COPY package.json package-lock.json ./
+COPY vite.config.ts tsconfig.json ./
+COPY resources ./resources
+RUN npm ci && npm run build
+
 # ── runtime stage ───────────────────────────────────────────────────────────
 FROM ubuntu:26.04 AS runtime
 
@@ -156,8 +164,9 @@ WORKDIR /app
 # Playwright fallback reachable at runtime.
 COPY --from=build --chown=scraper:scraper /build/target/release/scraper /usr/local/bin/scraper
 COPY --chown=scraper:scraper scrape_media.py /usr/local/bin/scrape_media.py
-# MiniJinja views are read at runtime relative to APP_BASE_PATH.
+# MiniJinja views and Vite's manifest/assets are read at runtime relative to APP_BASE_PATH.
 COPY --chown=scraper:scraper resources /app/resources
+COPY --from=frontend --chown=scraper:scraper /build/public/build /app/public/build
 
 USER scraper
 

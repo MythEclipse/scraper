@@ -14,6 +14,8 @@ target/
 # Dependencies and VCS metadata
 node_modules/
 **/node_modules/
+.bun/
+**/.bun/
 .git/
 .gitignore
 .github/
@@ -74,9 +76,8 @@ docs/
 **/*.md
 !README.md
 
-# infra/ and tooling
-tools/
-**/tools/
+# infra/ and tooling (root-only: src/features/tools is application source)
+/tools/
 **/node_modules/**/.bin/
 moon.yml
 .moon/
