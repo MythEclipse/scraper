@@ -10,13 +10,20 @@ use tracing::{debug, error, warn};
 use crate::core::cache_ttl::CACHE_TTL_VERY_SHORT;
 use crate::core::error::ScrapingError;
 use crate::core::http::is_internet_baik_block_page;
-use crate::core::http_client::http_client;
+use crate::core::http_client::{fastvpnrelay_proxy_client, http_client};
 use crate::core::redis_backend;
+
+/// Default base URL for the fastvpnrelay control/region API.
+pub const DEFAULT_FASTVPNRELAY_API_URL: &str = "https://relay.asepharyana.my.id";
+/// Default egress region code (Indonesia) for fastvpnrelay `/api/region`.
+pub const DEFAULT_FASTVPNRELAY_REGION: &str = "ID";
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FetchResult {
     pub data: String,
     pub content_type: Option<String>,
+    #[serde(default)]
+    pub final_url: Option<String>,
 }
 
 // Implement Display to allow .to_string()
@@ -51,14 +58,82 @@ fn into_utf8(bytes: Vec<u8>) -> String {
     }
 }
 
-// Global Blacklist for domains that consistently fail direct fetch (Timeouts, SSL, Cloudflare blocks)
-static FAILED_DOMAINS: LazyLock<dashmap::DashSet<String>> = LazyLock::new(dashmap::DashSet::new);
+fn fastvpnrelay_enabled() -> bool {
+    match std::env::var("FASTVPNRELAY_ENABLED") {
+        Ok(v) => !matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "no" | "off"
+        ),
+        Err(_) => true,
+    }
+}
 
-const RELAY_ENDPOINTS: &[&str] = &[
-    "https://opennext-app.superaseph.workers.dev",
-    "https://proxy-bun.vercel.app",
-    "https://proxy-bun-mytheclipse8647-orfq73fe.apn.leapcell.dev",
-];
+fn fastvpnrelay_api_url() -> String {
+    std::env::var("FASTVPNRELAY_API_URL")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_FASTVPNRELAY_API_URL.to_string())
+}
+
+fn fastvpnrelay_region() -> String {
+    std::env::var("FASTVPNRELAY_REGION")
+        .ok()
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_alphabetic()))
+        .unwrap_or_else(|| DEFAULT_FASTVPNRELAY_REGION.to_string())
+}
+
+fn fastvpnrelay_token() -> Option<String> {
+    std::env::var("FASTVPNRELAY_TOKEN")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+#[derive(Debug, serde::Serialize)]
+struct RegionRequestPayload<'a> {
+    region: &'a str,
+    target: &'a str,
+    port: u16,
+    method: &'a str,
+    path: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct RegionApiResponse {
+    ok: bool,
+    #[serde(default)]
+    status: u16,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+fn build_region_request_payload<'a>(
+    region: &'a str,
+    target_url: &'a reqwest::Url,
+) -> Option<RegionRequestPayload<'a>> {
+    let target = target_url.host_str()?;
+    let port = target_url.port_or_known_default()?;
+    let mut path = target_url.path().to_string();
+    if path.is_empty() {
+        path.push('/');
+    }
+    if let Some(query) = target_url.query() {
+        path.push('?');
+        path.push_str(query);
+    }
+
+    Some(RegionRequestPayload {
+        region,
+        target,
+        port,
+        method: "GET",
+        path,
+    })
+}
 
 // --- REDIS CACHE WRAPPER START ---
 fn get_fetch_cache_key(slug: &str) -> String {
@@ -192,141 +267,82 @@ pub async fn fetch_with_proxy(slug: &str) -> Result<FetchResult, ScrapingError> 
     }
 }
 
-/// The actual fetch logic (Direct -> Retry -> Proxy)
-async fn perform_fetch(slug: &str) -> Result<FetchResult, ScrapingError> {
-    // 1. Extract domain for Circuit Breaker logic
-    let domain = reqwest::Url::parse(slug)
-        .ok()
-        .and_then(|u| u.host_str().map(|s| s.to_string()))
-        .unwrap_or_default();
+/// Decode an HTTP response body (including headerless gzip payloads) into `FetchResult`.
+async fn read_http_response(
+    res: reqwest::Response,
+    slug: &str,
+) -> Result<FetchResult, ScrapingError> {
+    let status = res.status();
+    let final_url = Some(res.url().to_string());
+    if !status.is_success() {
+        return Err(ScrapingError::Http(format!(
+            "Fetch failed with status {status} for {slug}"
+        )));
+    }
 
-    // 2. Immediate proxy fallback if domain has a known history of brutal timeouts/blocks
-    if !domain.is_empty() && FAILED_DOMAINS.contains(&domain) {
-        warn!(
-            "[Circuit Breaker] Domain {} is blacklisted from direct-fetch. Routing via Relays.",
-            domain
-        );
+    let content_type = res
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|h| h.to_str().ok())
+        .map(|s| s.to_string());
+
+    let bytes = res
+        .bytes()
+        .await
+        .map_err(|e| ScrapingError::Http(format!("body read failed: {e}")))?;
+
+    // reqwest decodes `Content-Encoding` itself, so this only catches a body
+    // that is gzipped WITHOUT the header...
+    let text_data = if bytes.len() > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b {
+        let decompressed = crate::core::scraping::compute(move || {
+            use flate2::read::GzDecoder;
+            use std::io::Read;
+            let decoder = GzDecoder::new(&bytes[..]);
+            let mut decompressed = Vec::new();
+            decoder
+                .take(10_000_000)
+                .read_to_end(&mut decompressed)
+                .map(|_| decompressed)
+                .map_err(|e| format!("Decompression failed or exceeded limits: {:?}", e))
+        })
+        .map_err(|e| ScrapingError::Http(format!("Compute decompression failed: {e}")))?;
+
+        into_utf8(decompressed)
+    } else {
+        into_utf8(bytes.to_vec())
+    };
+
+    if is_internet_baik_block_page(&text_data) {
+        return Err(ScrapingError::Http(format!(
+            "Blocked by internetbaik for {slug}"
+        )));
+    }
+
+    Ok(FetchResult {
+        data: text_data,
+        content_type,
+        final_url,
+    })
+}
+
+/// The actual fetch logic: fastvpnrelay (region ID -> HTTPS proxy), or direct when disabled.
+async fn perform_fetch(slug: &str) -> Result<FetchResult, ScrapingError> {
+    if fastvpnrelay_enabled() {
         return perform_proxy_chain(slug).await;
     }
 
-    // Use shared global HTTP client. Its default headers already carry the
-    // browser-like User-Agent/Referer, so no per-request HeaderMap is built.
     let client = http_client()?.client();
-
-    match client
+    let res = client
         .get(slug)
-        .send() // Timeout handled by client
+        .send()
         .await
-    {
-        Ok(res) => {
-            debug!(
-                "[fetchWithProxy] Direct fetch response: url={}, status={}",
-                slug,
-                res.status()
-            );
-            if res.status().is_success() {
-                let content_type = res
-                    .headers()
-                    .get(reqwest::header::CONTENT_TYPE)
-                    .and_then(|h| h.to_str().ok())
-                    .map(|s| s.to_string());
+        .map_err(|e| ScrapingError::Http(format!("Direct fetch failed for {slug}: {e}")))?;
 
-                let bytes = res
-                    .bytes()
-                    .await
-                    .map_err(|e| ScrapingError::Http(format!("body read failed: {e}")))?;
-
-                // Check if response is Gzip compressed (magic header 1f 8b).
-                // reqwest decodes `Content-Encoding` itself, so this only
-                // catches a body that is gzipped WITHOUT the header.
-                let text_data = if bytes.len() > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b {
-                    // Gzip compressed: decompress through the panic-isolated
-                    // compute helper so a malformed payload cannot take the
-                    // request task down.
-                    let decompressed = crate::core::scraping::compute(move || {
-                        use flate2::read::GzDecoder;
-                        use std::io::Read;
-                        let decoder = GzDecoder::new(&bytes[..]);
-                        let mut decompressed = Vec::new();
-                        // 10MB absolute decompression bounds to prevent GZIP Bombs (OOM vulnerability)
-                        decoder
-                            .take(10_000_000)
-                            .read_to_end(&mut decompressed)
-                            .map(|_| decompressed)
-                            .map_err(|e| {
-                                format!("Decompression failed or exceeded limits: {:?}", e)
-                            })
-                    })
-                    .map_err(|e| {
-                        ScrapingError::Http(format!("Compute decompression failed: {e}"))
-                    })?;
-
-                    // `from_utf8` validates in place and hands the buffer back
-                    // on failure, so the page is never copied twice.
-                    into_utf8(decompressed)
-                } else {
-                    into_utf8(bytes.to_vec())
-                };
-
-                if is_internet_baik_block_page(&text_data) {
-                    warn!("Blocked by internetbaik (direct fetch) for {}", slug);
-                    return perform_proxy_chain(slug).await;
-                } else {
-                    let result = FetchResult {
-                        data: text_data,
-                        content_type,
-                    };
-                    // Cache the success result
-                    if let Err(e) = set_cached_fetch(slug, &result).await {
-                        warn!("Failed to cache result for {}: {:?}", slug, e);
-                    }
-                    Ok(result)
-                }
-            } else {
-                let error_msg = format!(
-                    "Direct fetch failed with status {} for {}",
-                    res.status(),
-                    slug
-                );
-
-                // Penalize domain if it throws aggressive Anti-Bot or Gateway Timeout codes
-                if res.status().is_server_error()
-                    || res.status() == reqwest::StatusCode::FORBIDDEN
-                    || res.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE
-                {
-                    if !domain.is_empty() {
-                        warn!(
-                            "[Circuit Breaker] Blacklisting domain {} due to hostile HTTP status {}",
-                            domain,
-                            res.status()
-                        );
-                        FAILED_DOMAINS.insert(domain.clone());
-                    }
-                    error!("{}", error_msg);
-                    return perform_proxy_chain(slug).await;
-                } else {
-                    warn!("{}", error_msg);
-                }
-                Err(ScrapingError::Http(error_msg))
-            }
-        }
-        Err(e) => {
-            let error_msg = format!("Direct fetch failed for {}: {:?}", slug, e);
-            warn!("{}", error_msg);
-
-            // Hard panic mapping: If reqwest core network/TLS fails, instantly blacklist the domain
-            if !domain.is_empty() {
-                warn!(
-                    "[Circuit Breaker] Blacklisting domain {} due to core network/SSL trace failure",
-                    domain
-                );
-                FAILED_DOMAINS.insert(domain.clone());
-            }
-
-            // Fall back seamlessly to Relay network proxy instead of throwing fatal transient backoff
-            perform_proxy_chain(slug).await
-        }
+    let result = read_http_response(res, slug).await?;
+    if let Err(e) = set_cached_fetch(slug, &result).await {
+        warn!("Failed to cache result for {}: {:?}", slug, e);
     }
+    Ok(result)
 }
 
 pub async fn fetch_with_proxy_only(slug: &str) -> Result<FetchResult, ScrapingError> {
@@ -338,90 +354,141 @@ pub async fn fetch_with_proxy_only(slug: &str) -> Result<FetchResult, ScrapingEr
 }
 
 async fn perform_proxy_chain(slug: &str) -> Result<FetchResult, ScrapingError> {
-    match fetch_via_relays(slug).await {
-        Ok(res) => Ok(res),
+    match fetch_via_fastvpnrelay(slug).await {
+        Ok(res) => {
+            if let Err(e) = set_cached_fetch(slug, &res).await {
+                warn!("Failed to cache relay result for {}: {:?}", slug, e);
+            }
+            Ok(res)
+        }
         Err(e) => {
-            error!("[ProxyChain] All relays failed for {}: {:?}", slug, e);
+            error!("[ProxyChain] fastvpnrelay failed for {}: {:?}", slug, e);
             Err(e)
         }
     }
 }
 
-/// A single relay attempt: `Ok` carries the page, `Err` carries why this relay
-/// lost the race.
-async fn fetch_via_relay(slug: &str, relay: &str) -> Result<FetchResult, ScrapingError> {
-    debug!(
-        "[fetch_via_relays] Attempting to fetch {} via relay {}",
-        slug, relay
-    );
+/// Fetch via fastvpnrelay: try per-request region egress (`POST /api/region`
+/// pinned to `FASTVPNRELAY_REGION`, default `ID`), then fall back to the
+/// fastvpnrelay HTTPS proxy (`FASTVPNRELAY_PROXY_URL`).
+async fn fetch_via_fastvpnrelay(slug: &str) -> Result<FetchResult, ScrapingError> {
+    match fetch_via_region_api(slug).await {
+        Ok(result) => Ok(result),
+        Err(region_err) => {
+            debug!(
+                "[fastvpnrelay] /api/region unavailable for {} ({}); falling back to HTTPS proxy",
+                slug, region_err
+            );
+            fetch_via_https_proxy(slug).await.map_err(|proxy_err| {
+                ScrapingError::Http(format!(
+                    "fastvpnrelay failed (region api: {region_err}; https proxy: {proxy_err})"
+                ))
+            })
+        }
+    }
+}
 
-    let res = http_client()?
-        .client()
-        .get(relay)
-        .header("x-relay-target", slug)
+async fn fetch_via_region_api(slug: &str) -> Result<FetchResult, ScrapingError> {
+    let parsed = reqwest::Url::parse(slug)
+        .map_err(|e| ScrapingError::Http(format!("invalid URL '{slug}': {e}")))?;
+    let region = fastvpnrelay_region();
+    let payload = build_region_request_payload(&region, &parsed)
+        .ok_or_else(|| ScrapingError::Http(format!("missing host/port in URL '{slug}'")))?;
+
+    let endpoint = format!("{}/api/region", fastvpnrelay_api_url());
+    let mut req = http_client()?.client().post(&endpoint).json(&payload);
+    if let Some(token) = fastvpnrelay_token() {
+        req = req.bearer_auth(token);
+    }
+
+    let res = req
         .send()
         .await
-        .map_err(|e| {
-            warn!(
-                "[fetch_via_relays] Relay {} failed for {}: {:?}",
-                relay, slug, e
-            );
-            ScrapingError::Http(format!("relay {relay} transport error: {e}"))
-        })?;
+        .map_err(|e| ScrapingError::Http(format!("region API transport error: {e}")))?;
 
     if !res.status().is_success() {
-        warn!(
-            "[fetch_via_relays] Relay {} returned status {} for {}",
-            relay,
-            res.status(),
-            slug
-        );
         return Err(ScrapingError::Http(format!(
-            "relay {relay} returned status {}",
+            "region API returned HTTP {}",
             res.status()
         )));
     }
 
-    let content_type = res
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|h| h.to_str().ok())
-        .map(|s| s.to_string());
-    let data = res
-        .text()
+    let parsed_res: RegionApiResponse = res
+        .json()
         .await
-        .map_err(|e| ScrapingError::Http(format!("body read failed: {e}")))?;
+        .map_err(|e| ScrapingError::Http(format!("invalid region API JSON: {e}")))?;
+
+    if !parsed_res.ok {
+        return Err(ScrapingError::Http(
+            parsed_res
+                .error
+                .unwrap_or_else(|| "region API returned ok=false".to_string()),
+        ));
+    }
+
+    if !(200..300).contains(&parsed_res.status) {
+        return Err(ScrapingError::Http(format!(
+            "region API origin returned status {}",
+            parsed_res.status
+        )));
+    }
+
+    if is_internet_baik_block_page(&parsed_res.body) {
+        return Err(ScrapingError::Http(format!(
+            "Blocked by internetbaik via region {region} for {slug}"
+        )));
+    }
 
     debug!(
-        "[fetch_via_relays] Successfully fetched {} via relay {}",
-        slug, relay
+        "[fastvpnrelay] Fetched {} via /api/region (region={})",
+        slug, region
     );
-    Ok(FetchResult { data, content_type })
+    Ok(FetchResult {
+        data: parsed_res.body,
+        content_type: None,
+        final_url: Some(slug.to_string()),
+    })
 }
 
-async fn fetch_via_relays(slug: &str) -> Result<FetchResult, ScrapingError> {
-    // Race the relays instead of walking them in order. They are independent
-    // proxies for the same target, so the sequential walk paid the full client
-    // timeout (30s) for every dead relay — 90s worst case, inside a request that
-    // also holds one of the 16 global fetch permits. Racing turns that into a
-    // single timeout window and keeps the fastest relay's latency.
-    let attempts = RELAY_ENDPOINTS
-        .iter()
-        .map(|relay| Box::pin(fetch_via_relay(slug, relay)))
-        .collect::<Vec<_>>();
+async fn fetch_via_https_proxy(slug: &str) -> Result<FetchResult, ScrapingError> {
+    let client = fastvpnrelay_proxy_client()?.client();
+    let res = client
+        .get(slug)
+        .send()
+        .await
+        .map_err(|e| ScrapingError::Http(format!("HTTPS proxy transport error: {e}")))?;
 
-    match futures::future::select_ok(attempts).await {
-        Ok((result, _losers)) => {
-            if let Err(e) = set_cached_fetch(slug, &result).await {
-                warn!("Failed to cache relay result for {}: {:?}", slug, e);
-            }
-            Ok(result)
-        }
-        Err(e) => {
-            error!("[ProxyChain] All relays failed for {}: {:?}", slug, e);
-            Err(ScrapingError::Http(
-                "All relay endpoints failed".to_string(),
-            ))
-        }
+    let result = read_http_response(res, slug).await?;
+    debug!("[fastvpnrelay] Fetched {} via HTTPS proxy", slug);
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn region_payload_preserves_host_port_and_query() -> Result<(), Box<dyn std::error::Error>> {
+        let url = reqwest::Url::parse("https://otakudesu.host/search/naruto/?page=2")?;
+        let payload = build_region_request_payload("ID", &url)
+            .ok_or_else(|| std::io::Error::other("expected payload"))?;
+
+        assert_eq!(payload.region, "ID");
+        assert_eq!(payload.target, "otakudesu.host");
+        assert_eq!(payload.port, 443);
+        assert_eq!(payload.method, "GET");
+        assert_eq!(payload.path, "/search/naruto/?page=2");
+        Ok(())
+    }
+
+    #[test]
+    fn fetch_result_deserializes_legacy_entries_without_final_url()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let legacy = r#"{"data":"<html></html>","content_type":"text/html"}"#;
+        let parsed: FetchResult = serde_json::from_str(legacy)?;
+        assert_eq!(parsed.data, "<html></html>");
+        assert_eq!(parsed.content_type.as_deref(), Some("text/html"));
+        assert_eq!(parsed.final_url, None);
+        Ok(())
     }
 }

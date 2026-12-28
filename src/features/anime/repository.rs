@@ -2,9 +2,11 @@
 
 use tracing::{info, warn};
 
-use super::urls::base_url as get_otakudesu_url;
+use super::urls::{
+    base_url as get_otakudesu_url, discover_base_urls_via_search, maybe_update_active_base_url,
+    origin_of, replace_base_url, set_active_base_url,
+};
 use crate::core::error::ScrapingError;
-use crate::core::scraping::parsing_utils::fetch_html_with_retry;
 use crate::core::scraping::proxy_fetch::fetch_with_proxy;
 use crate::core::scraping::retry::{default_backoff, retry, retry_all};
 use crate::features::anime::model::{
@@ -90,7 +92,7 @@ impl Default for OtakudesuRepository {
 
 impl OtakudesuRepository {
     pub async fn fetch_html(&self, url: &str) -> Result<String, ScrapingError> {
-        fetch_html_with_retry(url).await
+        self.fetch_with_proxy_retry(url).await
     }
 }
 
@@ -226,6 +228,66 @@ impl OtakudesuRepository {
     }
 
     pub async fn fetch_with_proxy_retry(&self, url: &str) -> Result<String, ScrapingError> {
+        let primary_origin = origin_of(url);
+
+        match self.fetch_single_url_with_retry(url).await {
+            Ok((html, final_url)) => {
+                if let Some(final_url) = final_url
+                    && let Some(new_base) = maybe_update_active_base_url(&final_url)
+                {
+                    info!(
+                        "[Otakudesu] Redirect detected, updated active base URL to {}",
+                        new_base
+                    );
+                }
+                Ok(html)
+            }
+            Err(primary_err) => {
+                warn!(
+                    "[Otakudesu] Primary URL failed ({}): {}; discovering mirror via keyless web search",
+                    url, primary_err
+                );
+
+                let mut last_err = primary_err;
+                let discovered = discover_base_urls_via_search(primary_origin.as_deref()).await;
+                for candidate in discovered {
+                    let fallback_url = replace_base_url(url, &candidate);
+                    info!("[Otakudesu] Trying discovered mirror URL: {}", fallback_url);
+
+                    match self.fetch_single_url_with_retry(&fallback_url).await {
+                        Ok((html, final_url)) => {
+                            let new_base = final_url
+                                .as_deref()
+                                .and_then(maybe_update_active_base_url)
+                                .unwrap_or_else(|| {
+                                    set_active_base_url(&candidate);
+                                    candidate.clone()
+                                });
+                            info!(
+                                "[Otakudesu] Domain failover succeeded via web search: active base URL is now {}",
+                                new_base
+                            );
+                            return Ok(html);
+                        }
+                        Err(err) => {
+                            warn!(
+                                "[Otakudesu] Discovered mirror URL failed ({}): {}",
+                                fallback_url, err
+                            );
+                            last_err = err;
+                        }
+                    }
+                }
+
+                Err(last_err)
+            }
+        }
+    }
+
+    async fn fetch_single_url_with_retry(
+        &self,
+        url: &str,
+    ) -> Result<(String, Option<String>), ScrapingError> {
         let backoff = default_backoff();
         let url_owned = url.to_string();
         let fetch_op = || async {
@@ -233,7 +295,7 @@ impl OtakudesuRepository {
             match fetch_with_proxy(&url_owned).await {
                 Ok(response) => {
                     info!("Successfully fetched URL: {}", url_owned);
-                    Ok(response.data)
+                    Ok((response.data, response.final_url))
                 }
                 Err(e) => {
                     warn!("Failed to fetch URL: {}, error: {:?}", url_owned, e);

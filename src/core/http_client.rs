@@ -88,6 +88,25 @@ impl HttpClient {
         Ok(Self { inner: client })
     }
 
+    /// Create an HTTP client routed through an HTTP/HTTPS proxy (e.g. fastvpnrelay).
+    pub fn with_proxy(
+        proxy_url: &str,
+        token: Option<&str>,
+        timeout_secs: u64,
+    ) -> Result<Self, String> {
+        let mut proxy = reqwest::Proxy::all(proxy_url)
+            .map_err(|e| format!("Invalid proxy URL '{}': {}", proxy_url, e))?;
+        if let Some(tok) = token.map(str::trim).filter(|t| !t.is_empty()) {
+            proxy = proxy.basic_auth("relay", tok);
+        }
+        let client = Self::builder(Duration::from_secs(timeout_secs))
+            .proxy(proxy)
+            .build()
+            .map_err(|e| format!("Failed to build proxied HTTP client: {}", e))?;
+
+        Ok(Self { inner: client })
+    }
+
     /// GET request.
     pub async fn get(&self, url: &str) -> reqwest::Result<Response> {
         debug!("GET {}", url);
@@ -150,9 +169,34 @@ static HTTP_CLIENT_SLOW_INIT: LazyLock<Result<HttpClient, String>> = LazyLock::n
         .map_err(|e| format!("Failed to initialize slow HTTP client: {}", e))
 });
 
+/// Default HTTPS proxy endpoint for MythEclipse/fastvpnrelay.
+pub const DEFAULT_FASTVPNRELAY_PROXY_URL: &str = "https://relay.asepharyana.my.id:18443";
+
+static FASTVPNRELAY_PROXY_CLIENT_INIT: LazyLock<Result<HttpClient, String>> = LazyLock::new(|| {
+    let proxy_url = std::env::var("FASTVPNRELAY_PROXY_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_FASTVPNRELAY_PROXY_URL.to_string());
+    let token = std::env::var("FASTVPNRELAY_TOKEN")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    HttpClient::with_proxy(&proxy_url, token.as_deref(), 30)
+        .map_err(|e| format!("Failed to initialize fastvpnrelay proxy client: {}", e))
+});
+
 /// Global HTTP client instance (30s timeout - general purpose).
 pub fn http_client() -> Result<&'static HttpClient, ScrapingError> {
     HTTP_CLIENT_INIT
+        .as_ref()
+        .map_err(|error| ScrapingError::Http(error.clone()))
+}
+
+/// Global HTTP client routed through the fastvpnrelay HTTPS proxy.
+pub fn fastvpnrelay_proxy_client() -> Result<&'static HttpClient, ScrapingError> {
+    FASTVPNRELAY_PROXY_CLIENT_INIT
         .as_ref()
         .map_err(|error| ScrapingError::Http(error.clone()))
 }
