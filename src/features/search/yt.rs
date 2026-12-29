@@ -10,14 +10,7 @@ use serde_json::Value;
 
 use super::SearchParams;
 use crate::core::app_error::AppError;
-use crate::core::validation::validate;
-
-/// GET /search/yt?query=rickroll
-fn require(value: Option<&String>, name: &str) -> Result<String, AppError> {
-    value
-        .cloned()
-        .ok_or_else(|| AppError::BadRequest(format!("Missing '{}' parameter", name)))
-}
+use crate::core::validation::{require, validate};
 
 #[utoipa::path(
     get,

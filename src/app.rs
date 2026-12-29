@@ -3,9 +3,7 @@
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
 
-use crate::http::middleware::{
-    HandleInertiaRequests, example_middleware, security_headers_middleware,
-};
+use crate::http::middleware::{HandleInertiaRequests, security_headers_middleware};
 use crate::models::User;
 use crate::routes;
 
@@ -37,14 +35,12 @@ pub fn configure() -> ApplicationBuilder {
             routing
                 .web(routes::web::routes)
                 .routes(routes::api::routes)
-                .channels(routes::channels::routes)
                 .health("/up");
         })
         .with_middleware(|middleware, _| {
             middleware
                 .web(|web| {
-                    web.append(inertia::middleware(HandleInertiaRequests))
-                        .append(example_middleware);
+                    web.append(inertia::middleware(HandleInertiaRequests));
                 })
                 .trust_proxies(["127.0.0.1", "::1"])
                 // Public API served behind a reverse proxy under any host name.

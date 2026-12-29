@@ -44,6 +44,13 @@ macro_rules! impl_validated_request {
 
 pub use impl_validated_request;
 
+/// Require a present optional query parameter, mapping its absence to 400.
+pub fn require(value: Option<&String>, name: &str) -> Result<String, AppError> {
+    value
+        .cloned()
+        .ok_or_else(|| AppError::BadRequest(format!("Missing '{name}' parameter")))
+}
+
 /// Check a deserialized request against its declared constraints, mapping
 /// failures to the legacy 400 error.
 pub fn validate<T: ValidatedRequest>(request: T) -> Result<T, AppError> {

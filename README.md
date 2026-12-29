@@ -41,7 +41,7 @@ visible) and which any external uptime checker can read directly.
 ## Layout
 
 Single crate at the repository root (`[package] name = "scraper"`,
-`[lib] name = "app"`), Laravel for Rust (`laravel-rust 0.4`).
+`[lib] name = "app"`), Laravel for Rust (`laravel-rust 0.5`).
 
 `src/core/` is feature-agnostic mechanism: HTTP client, HTML parsing, retry,
 cache, pagination, errors, request validation. Nothing in `core/` names a
@@ -126,7 +126,7 @@ the same isolated test server, then run:
 ```bash
 DATABASE_URL=postgres://test:test@127.0.0.1/test JWT_SECRET=redis-test-only \
   REDIS_URL=redis://127.0.0.1:6379 SCRAPER_TEST_REDIS_URL=redis://127.0.0.1:6379 \
-  cargo test -p scraper-service --test redis_backend -- --ignored --test-threads=1
+  cargo test --test redis_backend -- --ignored --test-threads=1
 ```
 
 ## Releases and container images

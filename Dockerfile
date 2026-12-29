@@ -170,8 +170,8 @@ COPY --from=frontend --chown=scraper:scraper /build/public/build /app/public/bui
 
 USER scraper
 
-# default_port() in src/config/mod.rs is 4091; ecosystem.config.cjs and
-# deploy.yml both use 4091. Expose it for documentation and `docker run -p`.
+# Port 4091 is set by the ENV block below and by deploy.yml / systemd; expose
+# it for documentation and `docker run -p`.
 EXPOSE 4091
 
 ENV PORT=4091 \

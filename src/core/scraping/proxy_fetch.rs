@@ -7,11 +7,13 @@ use std::sync::LazyLock;
 use tokio::sync::broadcast;
 use tracing::{debug, error, warn};
 
-use crate::core::cache_ttl::CACHE_TTL_VERY_SHORT;
 use crate::core::error::ScrapingError;
 use crate::core::http::is_internet_baik_block_page;
 use crate::core::http_client::{fastvpnrelay_proxy_client, http_client};
 use crate::core::redis_backend;
+
+/// Very short TTL for highly volatile data (5 minutes).
+const CACHE_TTL_VERY_SHORT: u64 = 300;
 
 /// Default base URL for the fastvpnrelay control/region API.
 pub const DEFAULT_FASTVPNRELAY_API_URL: &str = "https://relay.asepharyana.my.id";

@@ -3,7 +3,7 @@ use serde_json::Value;
 use tracing::instrument;
 
 use crate::core::app_error::AppError;
-use crate::core::validation::validate;
+use crate::core::validation::{require, validate};
 
 use super::StalkParams;
 
@@ -24,9 +24,7 @@ pub async fn handler(
     Query(params): Query<StalkParams>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
     let params = validate(params)?;
-    let username = params
-        .username
-        .ok_or_else(|| AppError::BadRequest("Missing 'username' parameter".to_string()))?;
+    let username = require(params.username.as_ref(), "username")?;
     Ok((
         StatusCode::OK,
         Json(super::repository::fetch_github_stalk(&username).await?),

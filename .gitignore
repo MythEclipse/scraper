@@ -1,4 +1,3 @@
-apps/gmw/
 # See https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files for more about ignoring files.
 graphify-out/
 # compiled output
@@ -27,6 +26,8 @@ node_modules
 !.vscode/extensions.json
 
 # misc
+__pycache__/
+*.py[cod]
 /.sass-cache
 /connect.lock
 /coverage
@@ -53,13 +54,6 @@ vitest.config.*.timestamp*
 
 
 storybook-static
-~/.bun/**
-docs/dependency-map.md
-docs/handoff-log.jsonl
-docs/observability.md
-docs/quality-gates.json
-docs/workflow-state.json
-docs/todo.md
 **/vendor/
 
 # moonrepo
@@ -76,7 +70,6 @@ docs/todo.md
 /.cursor/
 /.nova
 /.vite
-/.vscode
 /.zed
 /bootstrap/ssr
 /public/build
