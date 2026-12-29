@@ -1,12 +1,6 @@
 //! Anime2 (Alqanime) application use cases.
 //!
 //! Orchestrates repository fetching, caching, and image poster processing.
-//!
-//! TODO: Move parsers from `crate::modules::anime2::parser` to
-//!       `crate::features::anime2::parser`.
-//! TODO: Move response DTOs to `crate::features::dto::anime2`.
-//! TODO: Once parsers return domain types, replace shared types with
-//!       `crate::core::listing_card::{GenreAnimeItem, SearchAnimeItem, LatestAnimeItem}`.
 use crate::core::cache::read_through;
 use crate::core::error::*;
 

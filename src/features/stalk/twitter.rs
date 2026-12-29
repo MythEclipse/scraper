@@ -4,7 +4,7 @@ use tracing::instrument;
 
 use super::StalkParams;
 use crate::core::app_error::AppError;
-use crate::core::validation::validate;
+use crate::core::validation::{require, validate};
 
 #[utoipa::path(get, path = "/stalk/twitter", tag = "stalk", operation_id = "stalk_twitter", params(StalkParams), responses((status = 200, description = "Twitter/X user profile", body = Value), (status = 400, description = "Missing username"), (status = 502, description = "Upstream error")))]
 #[instrument(skip_all, fields(params = ?params))]
@@ -12,9 +12,7 @@ pub async fn handler(
     Query(params): Query<StalkParams>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
     let params = validate(params)?;
-    let username = params
-        .username
-        .ok_or_else(|| AppError::BadRequest("Missing 'username' parameter".to_string()))?;
+    let username = require(params.username.as_ref(), "username")?;
     Ok((
         StatusCode::OK,
         Json(super::repository::fetch_twitter_stalk(&username).await?),

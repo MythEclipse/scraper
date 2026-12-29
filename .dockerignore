@@ -2,8 +2,8 @@
 #
 # Every entry here is either (a) large, (b) a build output that would be
 # COPYed into the image stale, or (c) secret material that must never reach a
-# layer. The Docker build only needs: apps/, Cargo.toml, Cargo.lock,
-# scrape_media.py, and the Dockerfile itself.
+# layer. The Docker build only needs: src/, Cargo.toml, Cargo.lock,
+# scrape_media.py, resources/, public/build/, and the Dockerfile itself.
 
 # Build outputs — the image compiles its own. Note the repo .gitignore uses
 # `**/target/**`, which .dockerignore patterns do NOT inherit, so target/ is
@@ -50,13 +50,11 @@ Thumbs.db
 deploy/
 infra/
 scripts/
-ecosystem.config.cjs
-check_image_cache_db.sh
 Dockerfile
 .dockerignore
 
 # Tests are not run in the image; excluding them keeps the context small and
-# keeps test-only dev-dependencies (sea-orm "mock") out of the build.
+# keeps test-only dev-dependencies out of the build.
 tests/
 **/tests/
 **/*.test.rs

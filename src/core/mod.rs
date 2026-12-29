@@ -7,7 +7,6 @@
 pub mod api_response;
 pub mod app_error;
 pub mod cache;
-pub mod cache_ttl;
 pub mod error;
 pub mod http;
 pub mod http_client;
