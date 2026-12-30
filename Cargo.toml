@@ -1,6 +1,6 @@
 [package]
 name = "scraper"
-version = "7.0.0"
+version = "7.1.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -19,7 +19,7 @@ path = "src/main.rs"
 [dependencies]
 # Laravel for Rust owns the application lifecycle, routing, config, middleware,
 # views, database, queues, Redis and testing harness.
-laravel-rust = { version = "0.5", features = ["database-postgres", "redis", "sqs", "opentelemetry"] }
+laravel-rust = { version = "0.7", features = ["database-postgres", "redis", "sqs", "opentelemetry"] }
 mimalloc = { version = "3.7.3", default-features = false }
 
 axum = { version = "0.8.9", features = ["multipart", "macros"] }
