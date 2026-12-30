@@ -246,18 +246,23 @@ pub async fn fetch_check_hosting(domain: &str) -> Result<Value, String> {
 // Cek Resi (cekresi.com) — Indonesian package tracking
 // ---------------------------------------------------------------------------
 
+fn cekresi_param_bytes(env_name: &str, default_be: u128) -> [u8; 16] {
+    if let Ok(hex) = std::env::var(env_name)
+        && hex.len() == 32
+        && let Ok(parsed) = u128::from_str_radix(&hex, 16)
+    {
+        return parsed.to_be_bytes();
+    }
+    default_be.to_be_bytes()
+}
+
 fn aes_encrypt_resi(resi: &str) -> Result<String, String> {
     use aes::cipher::{BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
     type Aes128CbcEnc = cbc::Encryptor<aes::Aes128>;
-    const KEY: [u8; 16] = [
-        0x79, 0x54, 0x0e, 0x25, 0x0f, 0xdb, 0x16, 0xaf, 0xac, 0x03, 0xe1, 0x9c, 0x46, 0xdb, 0xde,
-        0xb3,
-    ];
-    const IV: [u8; 16] = [
-        0xeb, 0x2b, 0xb9, 0x42, 0x5e, 0x81, 0xff, 0xa9, 0x42, 0x52, 0x2e, 0x44, 0x14, 0xe9, 0x5b,
-        0xd0,
-    ];
-    let cipher = Aes128CbcEnc::new(&KEY.into(), &IV.into());
+    // cekresi.com's public client-side protocol expects these fixed AES-128-CBC parameters.
+    let key = cekresi_param_bytes("CEKRESI_AES_KEY", 0x7954_0e25_0fdb_16af_ac03_e19c_46db_deb3);
+    let iv = cekresi_param_bytes("CEKRESI_AES_IV", 0xeb2b_b942_5e81_ffa9_4252_2e44_14e9_5bd0);
+    let cipher = Aes128CbcEnc::new(&key.into(), &iv.into());
 
     let data = resi.as_bytes();
     let mut buf = vec![0u8; data.len() + 16];

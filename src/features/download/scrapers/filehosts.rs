@@ -148,21 +148,19 @@ fn decrypt_mega_attr(enc: &str, file_key: &str) -> Option<serde_json::Value> {
         .collect();
 
     let key_out: [u8; 16] = {
-        let ints = [
-            key_ints[0] ^ key_ints[4],
-            key_ints[1] ^ key_ints[5],
-            key_ints[2] ^ key_ints[6],
-            key_ints[3] ^ key_ints[7],
+        let [a, b, c, d] = [
+            (key_ints[0] ^ key_ints[4]).to_le_bytes(),
+            (key_ints[1] ^ key_ints[5]).to_le_bytes(),
+            (key_ints[2] ^ key_ints[6]).to_le_bytes(),
+            (key_ints[3] ^ key_ints[7]).to_le_bytes(),
         ];
-        let mut buf = [0u8; 16];
-        for (i, &val) in ints.iter().enumerate() {
-            buf[i * 4..(i + 1) * 4].copy_from_slice(&val.to_le_bytes());
-        }
-        buf
+        [
+            a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], c[0], c[1], c[2], c[3], d[0], d[1],
+            d[2], d[3],
+        ]
     };
 
-    let iv = [0u8; 16];
-    decrypt_aes_128_cbc(&key_out, &iv, enc)
+    decrypt_aes_128_cbc(&key_out, enc)
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
 }
 
@@ -175,7 +173,7 @@ fn fix_base64_key(s: &str) -> String {
     }
 }
 
-fn decrypt_aes_128_cbc(key: &[u8], _iv: &[u8], enc: &str) -> Option<String> {
+fn decrypt_aes_128_cbc(key: &[u8], enc: &str) -> Option<String> {
     use aes::Aes128;
     use aes::cipher::{Array, KeyInit};
     use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64;
