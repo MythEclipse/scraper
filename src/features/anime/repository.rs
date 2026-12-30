@@ -3,8 +3,8 @@
 use tracing::{info, warn};
 
 use super::urls::{
-    base_url as get_otakudesu_url, discover_base_urls_via_search, maybe_update_active_base_url,
-    origin_of, replace_base_url, set_active_base_url,
+    base_url as get_otakudesu_url, discover_base_url_from_portal, discover_base_urls_via_search,
+    maybe_update_active_base_url, origin_of, replace_base_url, set_active_base_url,
 };
 use crate::core::error::ScrapingError;
 use crate::core::scraping::proxy_fetch::fetch_with_proxy;
@@ -249,8 +249,23 @@ impl OtakudesuRepository {
                 );
 
                 let mut last_err = primary_err;
-                let discovered = discover_base_urls_via_search(primary_origin.as_deref()).await;
-                for candidate in discovered {
+                let mut candidates = Vec::new();
+                if let Some(portal_origin) = discover_base_url_from_portal().await
+                    && !primary_origin
+                        .as_deref()
+                        .is_some_and(|ex| portal_origin.eq_ignore_ascii_case(ex))
+                {
+                    candidates.push(portal_origin);
+                }
+                for candidate in discover_base_urls_via_search(primary_origin.as_deref()).await {
+                    if !candidates
+                        .iter()
+                        .any(|existing: &String| existing.eq_ignore_ascii_case(&candidate))
+                    {
+                        candidates.push(candidate);
+                    }
+                }
+                for candidate in candidates {
                     let fallback_url = replace_base_url(url, &candidate);
                     info!("[Otakudesu] Trying discovered mirror URL: {}", fallback_url);
 

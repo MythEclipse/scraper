@@ -1,25 +1,39 @@
-//! Otakudesu base URL with automatic keyless web-search discovery.
+//! Otakudesu base URL with automatic `otakudesu.io` portal discovery.
 //!
 //! Defaults to `https://otakudesu.host` (overridable via `OTAKUDESU_BASE_URL`).
-//! When the active domain 301-redirects to a newer `otakudesu.*` origin, or dies,
-//! the repository updates the process-wide active base URL automatically —
-//! discovering replacement mirrors through the app's keyless web search
-//! (Google/Bing HTML) rather than a hardcoded fallback list.
+//! `https://otakudesu.io/` is the official portal page whose redirect button
+//! (`<a id='skip' href='...'>`) and timer (`location.href = '...'`) always
+//! point to the currently rotated Otakudesu domain. When the active domain
+//! 301-redirects or dies, the repository fetches the portal first and falls
+//! back to keyless web search if the portal is unreachable.
 
 use std::env;
 use std::sync::{LazyLock, RwLock};
 
+use regex::Regex;
 use serde_json::Value;
 use tracing::{debug, warn};
 use url::Url;
 
+use crate::core::scraping::pattern::CachedPattern;
+use crate::core::scraping::proxy_fetch::fetch_with_proxy;
 use crate::features::search::repository::fetch_google;
+
+/// Official portal page that points to the currently active Otakudesu domain.
+pub const OTAKUDESU_PORTAL_URL: &str = "https://otakudesu.io/";
 
 /// Canonical initial base URL, stored without a trailing slash.
 pub const OTAKUDESU_BASE_URL: &str = "https://otakudesu.host";
 
 /// Query passed to keyless web search when discovering a live Otakudesu mirror.
 const DISCOVERY_SEARCH_QUERY: &str = "otakudesu nonton anime sub indo";
+
+static SKIP_BUTTON_HREF_RE: CachedPattern<Regex> =
+    CachedPattern::new(r#"(?i)<a[^>]*\bid\s*=\s*['"]skip['"][^>]*\bhref\s*=\s*['"]([^'"]+)['"]"#);
+static LOCATION_HREF_RE: CachedPattern<Regex> =
+    CachedPattern::new(r#"(?i)location\.href\s*=\s*['"]([^'"]+)['"]"#);
+static ANY_OTAKUDESU_HREF_RE: CachedPattern<Regex> =
+    CachedPattern::new(r#"(?i)\bhref\s*=\s*['"](https?://[^'"]*otakudesu[^'"]*)['"]"#);
 
 static ACTIVE_BASE_URL: LazyLock<RwLock<Option<String>>> = LazyLock::new(|| RwLock::new(None));
 
@@ -134,6 +148,59 @@ pub fn extract_otakudesu_origins(results: &Value, exclude_origin: Option<&str>) 
     origins
 }
 
+/// Extract the active rotated `otakudesu.*` origin from the `otakudesu.io` portal HTML.
+///
+/// Checks the `<a id="skip" href="...">` redirect button first, then
+/// `location.href = '...'`, and finally any valid `otakudesu.*` anchor href
+/// (always rejecting `otakudesu.io` itself and unrelated domains).
+pub fn extract_portal_target_origin(html: &str) -> Option<String> {
+    for pattern in [
+        &SKIP_BUTTON_HREF_RE,
+        &LOCATION_HREF_RE,
+        &ANY_OTAKUDESU_HREF_RE,
+    ] {
+        let Ok(re) = pattern.get() else {
+            continue;
+        };
+        for caps in re.captures_iter(html) {
+            let Some(href) = caps.get(1).map(|m| m.as_str()) else {
+                continue;
+            };
+            if is_valid_otakudesu_origin(href)
+                && let Some(origin) = origin_of(href)
+            {
+                return Some(origin);
+            }
+        }
+    }
+    None
+}
+
+/// Fetch `https://otakudesu.io/` and return the rotated target origin it points to.
+pub async fn discover_base_url_from_portal() -> Option<String> {
+    debug!(
+        "[Otakudesu] Fetching official portal {} to resolve active mirror",
+        OTAKUDESU_PORTAL_URL
+    );
+    match fetch_with_proxy(OTAKUDESU_PORTAL_URL).await {
+        Ok(response) => {
+            if let Some(origin) = extract_portal_target_origin(&response.data) {
+                debug!("[Otakudesu] Portal resolved active mirror to {}", origin);
+                return Some(origin);
+            }
+            warn!("[Otakudesu] Portal HTML did not contain a valid otakudesu target URL");
+            None
+        }
+        Err(err) => {
+            warn!(
+                "[Otakudesu] Failed to fetch portal {}: {}",
+                OTAKUDESU_PORTAL_URL, err
+            );
+            None
+        }
+    }
+}
+
 /// Discover live Otakudesu mirror origins via keyless web search (Google/Bing HTML).
 pub async fn discover_base_urls_via_search(exclude_origin: Option<&str>) -> Vec<String> {
     debug!(
@@ -228,5 +295,30 @@ mod tests {
                 "https://otakudesu.best".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn extracts_portal_target_from_skip_button_and_location_timer() {
+        let html_skip = r#"
+            <a href="https://otakudesu.io/">Home</a>
+            <a id='skip' href='https://otakudesu.host/' class='btn'>Go</a>
+            <script>setTimeout("location.href = 'https://otakudesu.old/';",120000);</script>
+        "#;
+        assert_eq!(
+            extract_portal_target_origin(html_skip),
+            Some("https://otakudesu.host".to_string())
+        );
+
+        let html_timer = r#"
+            <a href="https://www.facebook.com/otakudesu.fanshare">FB</a>
+            <script>setTimeout("location.href = 'https://otakudesu.next/';",120000);</script>
+        "#;
+        assert_eq!(
+            extract_portal_target_origin(html_timer),
+            Some("https://otakudesu.next".to_string())
+        );
+
+        let html_none = r#"<a href="https://otakudesu.io/">Self</a>"#;
+        assert_eq!(extract_portal_target_origin(html_none), None);
     }
 }

@@ -22,13 +22,13 @@ static POSTER_SELECTOR: CachedPattern<scraper::Selector> =
     CachedPattern::new("section#Informasi .ims img");
 static DESC_SELECTOR: CachedPattern<scraper::Selector> = CachedPattern::new("p.desc");
 static CHAPTER_LIST_SELECTOR: CachedPattern<scraper::Selector> =
-    CachedPattern::new("#Daftar_Chapter tr, tbody#daftarChapter tr");
+    CachedPattern::new("#Daftar_Chapter tr, tbody#daftarChapter tr, li.chapter-row");
 static DATE_LINK_SELECTOR: CachedPattern<scraper::Selector> =
-    CachedPattern::new("td.tanggalseries, .tanggalseries");
+    CachedPattern::new("td.tanggalseries, .tanggalseries, time");
 static JUDUL2_SELECTOR: CachedPattern<scraper::Selector> = CachedPattern::new("div.judul2");
 static GENRE_SELECTOR: CachedPattern<scraper::Selector> = CachedPattern::new("ul.genre li a");
 static CHAPTER_LINK_SELECTOR: CachedPattern<scraper::Selector> =
-    CachedPattern::new("td.judulseries a");
+    CachedPattern::new("td.judulseries a, a[href*='chapter-']");
 static CHAPTER_TITLE_REGEX: CachedPattern<Regex> =
     CachedPattern::new(r"(?i)(?:chapter|ch\.?)\s*([\d\.]+)");
 static CHAPTER_NUMBER_REGEX: CachedPattern<Regex> = CachedPattern::new(r"([\d\.]+)");
@@ -69,6 +69,31 @@ pub fn parse_genres(html: &str) -> Result<Vec<KomikGenre>, ScrapingError> {
         }
     }
 
+    if genres.is_empty() {
+        let mut seen = std::collections::HashSet::new();
+        for link in document.select(&genre_link_selector) {
+            let href = attr(&link, "href").unwrap_or_default();
+            let slug = slug_regex
+                .captures(&href)
+                .and_then(|cap| cap.get(1))
+                .map(|m| m.as_str().trim().to_string())
+                .unwrap_or_default();
+            let name = clean_text(text(&link));
+            if slug.is_empty()
+                || name.is_empty()
+                || name.to_ascii_lowercase().starts_with("lihat semua")
+                || !seen.insert(slug.clone())
+            {
+                continue;
+            }
+            genres.push(KomikGenre {
+                name,
+                slug,
+                count: None,
+            });
+        }
+    }
+
     info!("Parsed {} genres", genres.len());
     Ok(genres)
 }
@@ -91,8 +116,9 @@ pub fn parse_komik_chapter_document(
         "a[aria-label='Next'][href*='chapter'], .nxpr a.rl, .nxpr a.next, .chnext a, a.next",
     )
     .ok_or(ScrapingError::Parse("Selector error".to_string()))?;
-    let image_selector = selector("#Baca_Komik img, img.klazy.ww")
-        .ok_or(ScrapingError::Parse("Selector error".to_string()))?;
+    let image_selector =
+        selector("#Baca_Komik img, img.klazy.ww, img[src^='https://img.mangaku.']")
+            .ok_or(ScrapingError::Parse("Selector error".to_string()))?;
 
     let title = document
         .select(&title_selector)
@@ -395,10 +421,15 @@ pub fn parse_komik_detail_document(html: &str) -> Result<DetailData, ScrapingErr
         .select(poster_selector)
         .next()
         .and_then(|e| attr(&e, "src"))
+        .or_else(|| {
+            selector("meta[property=\"og:image\"]")
+                .and_then(|sel| document.select(&sel).next())
+                .and_then(|e| attr(&e, "content"))
+        })
         .map(|s| s.split('?').next().unwrap_or(&s).to_string())
         .unwrap_or_default();
 
-    let description = document
+    let mut description = document
         .select(desc_selector)
         .map(|e| clean_text(text(&e)))
         .filter(|t| t.len() > 50)
@@ -406,6 +437,13 @@ pub fn parse_komik_detail_document(html: &str) -> Result<DetailData, ScrapingErr
         .join("\n")
         .trim()
         .to_string();
+    if description.is_empty() {
+        description = selector("meta[name=\"description\"]")
+            .and_then(|sel| document.select(&sel).next())
+            .and_then(|e| attr(&e, "content"))
+            .map(clean_text)
+            .unwrap_or_default();
+    }
 
     let release_date = find_table_row_with_text(info_rows, &["tanggal rilis", "release date"])
         .map(clean_text)
@@ -451,7 +489,22 @@ pub fn parse_komik_detail_document(html: &str) -> Result<DetailData, ScrapingErr
             genres.push(genre);
         }
     }
+    if genres.is_empty()
+        && let Some(sel) = selector("a[href^='/genre/']")
+    {
+        let mut seen = std::collections::HashSet::new();
+        for element in document.select(&sel) {
+            let genre = clean_text(text(&element));
+            if !genre.is_empty()
+                && !genre.to_ascii_lowercase().starts_with("lihat semua")
+                && seen.insert(genre.clone())
+            {
+                genres.push(genre);
+            }
+        }
+    }
 
+    let chapter_label_selector = selector("span");
     let raw_chapter_data: Vec<(String, String, String)> = document
         .select(chapter_list_selector)
         .filter_map(|el| {
@@ -460,7 +513,15 @@ pub fn parse_komik_detail_document(html: &str) -> Result<DetailData, ScrapingErr
 
             let chapter_text = chapter_link_element
                 .as_ref()
-                .map(|e| clean_text(text(e)))
+                .map(|e| {
+                    if let Some(span_sel) = chapter_label_selector.as_ref()
+                        && let Some(span) = e.select(span_sel).next()
+                    {
+                        clean_text(text(&span))
+                    } else {
+                        clean_text(text(e))
+                    }
+                })
                 .unwrap_or_default();
 
             let date_text = date_element
@@ -649,5 +710,47 @@ fn literal_patterns_compile() -> Result<(), ScrapingError> {
     CHAPTER_NUMBER_REGEX.get()?;
     GENRE_SLUG_REGEX.get()?;
     SLUG_TAIL_REGEX.get()?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn komiku_to_layout_parses_genres_detail_and_chapter() -> Result<(), ScrapingError> {
+    let home_html = r#"<html><body>
+        <a href="/genre/fantasy">Lihat semua </a>
+        <a href="/genre/action">Action</a>
+        <a href="/genre/action">Action</a>
+        <a href="/genre/isekai">Isekai</a>
+    </body></html>"#;
+    let genres = parse_genres(home_html)?;
+    assert_eq!(genres.len(), 2);
+    assert_eq!(genres[0].slug, "action");
+    assert_eq!(genres[1].slug, "isekai");
+
+    let detail_html = r#"<html><head>
+        <meta property="og:image" content="https://image.komiku.to/pub/sample/cover.webp" />
+        <meta name="description" content="Baca Online Komik Sample." />
+    </head><body>
+        <h1 id="comic-title">Komik Sample</h1>
+        <a href="/genre/action">Action</a>
+        <ol><li class="chapter-row"><a href="/sample-chapter-12"><span>Chapter 12</span><time>2 hari lalu</time></a></li></ol>
+    </body></html>"#;
+    let detail = parse_komik_detail_document(detail_html)?;
+    assert_eq!(
+        detail.poster,
+        "https://image.komiku.to/pub/sample/cover.webp"
+    );
+    assert_eq!(detail.description, "Baca Online Komik Sample.");
+    assert_eq!(detail.genres, vec!["Action"]);
+    assert_eq!(detail.chapters.len(), 1);
+    assert_eq!(detail.chapters[0].chapter, "12");
+    assert_eq!(detail.chapters[0].chapter_id, "sample-chapter-12");
+
+    let chapter_html = r#"<html><head><title>Sample Chapter 12 - Komiku</title></head><body>
+        <img src="https://img.mangaku.top/upload5/sample/12/1.webp" />
+        <img src="https://img.mangaku.top/upload5/sample/12/2.webp" />
+    </body></html>"#;
+    let chapter = parse_komik_chapter_document(chapter_html, "sample-chapter-12")?;
+    assert_eq!(chapter.images.len(), 2);
     Ok(())
 }
