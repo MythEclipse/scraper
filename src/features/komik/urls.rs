@@ -8,7 +8,7 @@ use std::env;
 
 /// The site root.
 pub fn base_url() -> String {
-    env::var("KOMIK2_BASE_URL").unwrap_or_else(|_| "https://komiku.org".to_string())
+    env::var("KOMIK2_BASE_URL").unwrap_or_else(|_| "https://komiku.to".to_string())
 }
 
 /// The API mirror.

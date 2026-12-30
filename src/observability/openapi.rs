@@ -73,7 +73,7 @@ fn path_param_example(route: &str, param: &str) -> &'static str {
         ("/api/komik/detail/{slug}", "slug") => "komik-one-piece-indo",
         ("/api/komik/chapter/{slug}", "slug") => "one-piece-chapter-1202",
         (_, "page") => "1",
-        (_, "slug") => "one-piece",
+        (_, "slug") => "toaru-anbu-item-sub-indo",
         (_, "filename") => "merged.mp4",
         _ => "example",
     }
