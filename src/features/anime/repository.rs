@@ -3,8 +3,9 @@
 use tracing::{info, warn};
 
 use super::urls::{
-    base_url as get_otakudesu_url, discover_base_url_from_portal, discover_base_urls_via_search,
-    maybe_update_active_base_url, origin_of, replace_base_url, set_active_base_url,
+    OTAKUDESU_PORTAL_URL, base_url as get_otakudesu_url, discover_base_url_from_portal,
+    is_valid_otakudesu_origin, maybe_update_active_base_url, origin_of, replace_base_url,
+    resolve_initial_base_url_from_portal, set_active_base_url,
 };
 use crate::core::error::ScrapingError;
 use crate::core::scraping::proxy_fetch::fetch_with_proxy;
@@ -228,9 +229,26 @@ impl OtakudesuRepository {
     }
 
     pub async fn fetch_with_proxy_retry(&self, url: &str) -> Result<String, ScrapingError> {
-        let primary_origin = origin_of(url);
+        let mut effective_url = url.to_string();
+        let mut portal_checked_origin = None;
 
-        match self.fetch_single_url_with_retry(url).await {
+        if let Some(portal_origin) = resolve_initial_base_url_from_portal().await {
+            portal_checked_origin = Some(portal_origin.clone());
+            if is_valid_otakudesu_origin(&effective_url) {
+                let rewritten = replace_base_url(&effective_url, &portal_origin);
+                if rewritten != effective_url {
+                    info!(
+                        "[Otakudesu] Cold-start portal {} resolved active URL to {}",
+                        OTAKUDESU_PORTAL_URL, rewritten
+                    );
+                    effective_url = rewritten;
+                }
+            }
+        }
+
+        let primary_origin = origin_of(&effective_url);
+
+        match self.fetch_single_url_with_retry(&effective_url).await {
             Ok((html, final_url)) => {
                 if let Some(final_url) = final_url
                     && let Some(new_base) = maybe_update_active_base_url(&final_url)
@@ -244,30 +262,25 @@ impl OtakudesuRepository {
             }
             Err(primary_err) => {
                 warn!(
-                    "[Otakudesu] Primary URL failed ({}): {}; discovering mirror via keyless web search",
-                    url, primary_err
+                    "[Otakudesu] Primary URL failed ({}): {}; checking official portal {}",
+                    effective_url, primary_err, OTAKUDESU_PORTAL_URL
                 );
 
-                let mut last_err = primary_err;
-                let mut candidates = Vec::new();
-                if let Some(portal_origin) = discover_base_url_from_portal().await
+                let portal_origin = match portal_checked_origin {
+                    Some(origin) => Some(origin),
+                    None => discover_base_url_from_portal().await,
+                };
+
+                if let Some(portal_origin) = portal_origin
                     && !primary_origin
                         .as_deref()
                         .is_some_and(|ex| portal_origin.eq_ignore_ascii_case(ex))
                 {
-                    candidates.push(portal_origin);
-                }
-                for candidate in discover_base_urls_via_search(primary_origin.as_deref()).await {
-                    if !candidates
-                        .iter()
-                        .any(|existing: &String| existing.eq_ignore_ascii_case(&candidate))
-                    {
-                        candidates.push(candidate);
-                    }
-                }
-                for candidate in candidates {
-                    let fallback_url = replace_base_url(url, &candidate);
-                    info!("[Otakudesu] Trying discovered mirror URL: {}", fallback_url);
+                    let fallback_url = replace_base_url(&effective_url, &portal_origin);
+                    info!(
+                        "[Otakudesu] Trying official portal mirror URL: {}",
+                        fallback_url
+                    );
 
                     match self.fetch_single_url_with_retry(&fallback_url).await {
                         Ok((html, final_url)) => {
@@ -275,26 +288,29 @@ impl OtakudesuRepository {
                                 .as_deref()
                                 .and_then(maybe_update_active_base_url)
                                 .unwrap_or_else(|| {
-                                    set_active_base_url(&candidate);
-                                    candidate.clone()
+                                    set_active_base_url(&portal_origin);
+                                    portal_origin.clone()
                                 });
                             info!(
-                                "[Otakudesu] Domain failover succeeded via web search: active base URL is now {}",
+                                "[Otakudesu] Domain failover succeeded via official portal: active base URL is now {}",
                                 new_base
                             );
                             return Ok(html);
                         }
                         Err(err) => {
                             warn!(
-                                "[Otakudesu] Discovered mirror URL failed ({}): {}",
+                                "[Otakudesu] Official portal mirror URL failed ({}): {}",
                                 fallback_url, err
                             );
-                            last_err = err;
+                            return Err(err);
                         }
                     }
                 }
 
-                Err(last_err)
+                warn!(
+                    "[Otakudesu] Official portal did not provide a different mirror origin; returning primary error"
+                );
+                Err(primary_err)
             }
         }
     }

@@ -17,8 +17,8 @@ const CACHE_TTL_VERY_SHORT: u64 = 300;
 
 /// Default base URL for the fastvpnrelay control/region API.
 pub const DEFAULT_FASTVPNRELAY_API_URL: &str = "https://relay.asepharyana.my.id";
-/// Default egress region code (Indonesia) for fastvpnrelay `/api/region`.
-pub const DEFAULT_FASTVPNRELAY_REGION: &str = "ID";
+/// Default egress region code (Singapore) for fastvpnrelay `/api/region`.
+pub const DEFAULT_FASTVPNRELAY_REGION: &str = "SG";
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FetchResult {
@@ -327,7 +327,7 @@ async fn read_http_response(
     })
 }
 
-/// The actual fetch logic: fastvpnrelay (region ID -> HTTPS proxy), or direct when disabled.
+/// The actual fetch logic: fastvpnrelay (region SG -> HTTPS proxy), or direct when disabled.
 async fn perform_fetch(slug: &str) -> Result<FetchResult, ScrapingError> {
     if fastvpnrelay_enabled() {
         return perform_proxy_chain(slug).await;
@@ -371,7 +371,7 @@ async fn perform_proxy_chain(slug: &str) -> Result<FetchResult, ScrapingError> {
 }
 
 /// Fetch via fastvpnrelay: try per-request region egress (`POST /api/region`
-/// pinned to `FASTVPNRELAY_REGION`, default `ID`), then fall back to the
+/// pinned to `FASTVPNRELAY_REGION`, default `SG`), then fall back to the
 /// fastvpnrelay HTTPS proxy (`FASTVPNRELAY_PROXY_URL`).
 async fn fetch_via_fastvpnrelay(slug: &str) -> Result<FetchResult, ScrapingError> {
     match fetch_via_region_api(slug).await {
@@ -472,10 +472,10 @@ mod tests {
     #[test]
     fn region_payload_preserves_host_port_and_query() -> Result<(), Box<dyn std::error::Error>> {
         let url = reqwest::Url::parse("https://otakudesu.host/search/naruto/?page=2")?;
-        let payload = build_region_request_payload("ID", &url)
+        let payload = build_region_request_payload(DEFAULT_FASTVPNRELAY_REGION, &url)
             .ok_or_else(|| std::io::Error::other("expected payload"))?;
 
-        assert_eq!(payload.region, "ID");
+        assert_eq!(payload.region, "SG");
         assert_eq!(payload.target, "otakudesu.host");
         assert_eq!(payload.port, 443);
         assert_eq!(payload.method, "GET");
