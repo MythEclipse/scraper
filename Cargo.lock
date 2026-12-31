@@ -4250,7 +4250,7 @@ dependencies = [
 
 [[package]]
 name = "scraper"
-version = "7.2.1"
+version = "7.2.2"
 dependencies = [
  "aes",
  "anyhow",
