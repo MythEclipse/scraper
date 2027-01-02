@@ -55,6 +55,7 @@ jobs:
         id: check
         env:
           RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -Eeuo pipefail
           # Docker-safe semver: `1` and `latest` are both legal image tags that
@@ -84,6 +85,12 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "Releasing $version (tag $RELEASE_TAG)"
+
+          # Create the GitHub Release once here (not in the matrix build job)
+          # so parallel amd64/arm64 uploads never race on release creation.
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+                 --title "scraper $version" --notes "Release $version"
 
   frontend:
     name: Build frontend assets
@@ -175,7 +182,7 @@ jobs:
           set -euo pipefail
           BIN="target/${TARGET}/release/scraper"
           test -x "$BIN"
-          file "$BIN" | grep -q 'statically linked' \
+          file "$BIN" | grep -Eq 'statically linked|static-pie linked' \
             || { echo "::error::binary is not statically linked"; exit 1; }
           "$BIN" --version || true
 
@@ -201,13 +208,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.validate.outputs.tag }}
-          VERSION: ${{ needs.validate.outputs.version }}
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
-                 --title "scraper $VERSION" --notes "Release $VERSION"
+          # The GitHub Release is created once in the validate job; this step
+          # only attaches the per-arch archives.
           gh release upload "$TAG" \
             "scraper-linux-${ARCH}.tar.gz" \
             "scraper-linux-${ARCH}.sha256" \
