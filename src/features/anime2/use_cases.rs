@@ -190,7 +190,13 @@ impl Anime2UseCases {
             Ok(data)
         })
         .await
-        .map_err(|e| DomainError::Scraping(ScrapingError::Http(e)))
+        .map_err(|e| {
+            if e == ScrapingError::EmptyResponse.to_string() {
+                DomainError::NotFound(format!("Anime not found: {slug}"))
+            } else {
+                DomainError::Scraping(ScrapingError::Http(e))
+            }
+        })
     }
 
     pub async fn genre_slug(

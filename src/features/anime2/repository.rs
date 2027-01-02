@@ -13,6 +13,56 @@ use crate::features::anime2::parser as alqanime_parser;
 
 const BASE_URL: &str = "https://alqanime.si";
 
+fn is_upstream_not_found(err: &ScrapingError) -> bool {
+    match err {
+        ScrapingError::Http(msg) => msg.contains("status 404"),
+        _ => false,
+    }
+}
+
+fn normalize_detail_slug(slug: &str) -> String {
+    let lowered = slug.trim().to_ascii_lowercase();
+    lowered
+        .strip_suffix("-sub-indo")
+        .unwrap_or(&lowered)
+        .trim_matches('-')
+        .to_string()
+}
+
+fn select_best_slug_match(cleaned_slug: &str, results: &[SearchAnimeItem]) -> Option<String> {
+    let query_tokens: Vec<&str> = cleaned_slug.split('-').filter(|t| !t.is_empty()).collect();
+    if query_tokens.is_empty() {
+        return None;
+    }
+
+    if let Some(exact) = results
+        .iter()
+        .find(|item| item.slug.eq_ignore_ascii_case(cleaned_slug))
+    {
+        return Some(exact.slug.clone());
+    }
+
+    results
+        .iter()
+        .filter_map(|item| {
+            let candidate_tokens: Vec<String> = item
+                .slug
+                .split('-')
+                .filter(|t| !t.is_empty())
+                .map(|t| t.to_ascii_lowercase())
+                .collect();
+            let all_present = query_tokens
+                .iter()
+                .all(|qt| candidate_tokens.iter().any(|ct| ct == qt));
+            all_present.then(|| {
+                let extra = candidate_tokens.len().saturating_sub(query_tokens.len());
+                (extra, &item.slug)
+            })
+        })
+        .min_by_key(|(extra, _)| *extra)
+        .map(|(_, slug)| slug.clone())
+}
+
 pub struct AlqanimeRepository;
 
 impl AlqanimeRepository {
@@ -146,8 +196,30 @@ impl AlqanimeRepository {
     }
 
     pub async fn fetch_detail(&self, slug: &str) -> Result<AlqDetailData, ScrapingError> {
-        let html = self.fetch_html(&self.detail_url(slug)).await?;
+        let html = match self.fetch_html(&self.detail_url(slug)).await {
+            Ok(html) => html,
+            Err(err) if is_upstream_not_found(&err) => {
+                let Some(resolved) = self.resolve_detail_slug(slug).await? else {
+                    return Err(ScrapingError::EmptyResponse);
+                };
+                if resolved == slug {
+                    return Err(ScrapingError::EmptyResponse);
+                }
+                self.fetch_html(&self.detail_url(&resolved)).await?
+            }
+            Err(err) => return Err(err),
+        };
         AlqanimeRepository::parse_blocking(move || alqanime_parser::parse_anime_detail(&html)).await
+    }
+
+    async fn resolve_detail_slug(&self, slug: &str) -> Result<Option<String>, ScrapingError> {
+        let cleaned = normalize_detail_slug(slug);
+        if cleaned.is_empty() {
+            return Ok(None);
+        }
+        let query = cleaned.replace('-', " ");
+        let (results, _) = self.fetch_search_page(&query, 1).await?;
+        Ok(select_best_slug_match(&cleaned, &results))
     }
 
     pub async fn fetch_genre_page(
@@ -225,5 +297,68 @@ impl AlqanimeRepository {
         tokio::task::spawn_blocking(parse)
             .await
             .map_err(|e| ScrapingError::Parse(e.to_string()))?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn search_item(slug: &str) -> SearchAnimeItem {
+        SearchAnimeItem {
+            title: slug.to_string(),
+            slug: slug.to_string(),
+            poster: String::new(),
+            episode: String::new(),
+            anime_url: String::new(),
+            genres: Vec::new(),
+            status: String::new(),
+            rating: String::new(),
+            description: String::new(),
+            r#type: String::new(),
+            season: String::new(),
+        }
+    }
+
+    #[test]
+    fn normalizes_sub_indo_suffix() {
+        assert_eq!(
+            normalize_detail_slug("toaru-anbu-item-sub-indo"),
+            "toaru-anbu-item"
+        );
+        assert_eq!(
+            normalize_detail_slug("toaru-anbu-no-item"),
+            "toaru-anbu-no-item"
+        );
+    }
+
+    #[test]
+    fn detects_upstream_404_errors() {
+        let direct_404 = ScrapingError::Http(
+            "Alqanime fetch failed: Fetch failed with status 404 Not Found for https://alqanime.si/anime/foo/".into(),
+        );
+        let relay_404 = ScrapingError::Http(
+            "Alqanime fetch failed: fastvpnrelay failed (region api: region API origin returned status 404; https proxy: Fetch failed with status 404 Not Found for x)".into(),
+        );
+        let server_500 = ScrapingError::Http("Fetch failed with status 500".into());
+
+        assert!(is_upstream_not_found(&direct_404));
+        assert!(is_upstream_not_found(&relay_404));
+        assert!(!is_upstream_not_found(&server_500));
+    }
+
+    #[test]
+    fn selects_best_slug_match_preferring_fewest_extra_tokens() {
+        let results = vec![
+            search_item("toaru-anbu-no-item-season-2"),
+            search_item("toaru-anbu-no-item"),
+        ];
+        assert_eq!(
+            select_best_slug_match("toaru-anbu-item", &results).as_deref(),
+            Some("toaru-anbu-no-item")
+        );
+
+        let unrelated = vec![search_item("naruto-shippuden")];
+        assert_eq!(select_best_slug_match("toaru-anbu-item", &unrelated), None);
     }
 }
