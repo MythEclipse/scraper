@@ -1,4 +1,8 @@
 
+### Features
+
+* **ci:** unify CI/CD on static musl builds, per-arch release archives, multi-arch `alpine:3.21` GHCR images, and artifact-by-ID VPS deploy
+
 ### Bug Fixes
 
 * **ci:** ignore `.github/**` in `vp fmt` so the synced workflow files stop failing `npm run check` (`e832490`)
