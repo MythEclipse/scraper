@@ -42,12 +42,12 @@ jobs:
               with:
                   components: rustfmt, clippy
 
-            - name: Check formatting
-              run: cargo fmt --check
-
             - uses: Swatinem/rust-cache@v2
               with:
                   cache-on-failure: true
+
+            - name: Check formatting
+              run: cargo fmt --check
 
             - name: Lint
               run: cargo clippy --all-targets -- -D warnings
@@ -65,6 +65,7 @@ jobs:
               with:
                   node-version: 24
                   cache: npm
+                  cache-dependency-path: package-lock.json
 
             - name: Install dependencies
               run: npm ci
@@ -76,4 +77,6 @@ jobs:
               run: npm run check
 
             - name: Build assets
-              run: npm run build
+              run: |
+                  npm run build
+                  rm -f public/hot
