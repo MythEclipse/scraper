@@ -102,7 +102,7 @@ jobs:
                   set -euo pipefail
                   BIN=target/x86_64-unknown-linux-musl/release/scraper
                   test -x "$BIN"
-                  file "$BIN" | grep -q 'statically linked' \
+                  file "$BIN" | grep -Eq 'statically linked|static-pie linked' \
                     || { echo "FAIL: binary is not statically linked"; exit 1; }
                   "$BIN" --version || true
                   rm -rf payload
